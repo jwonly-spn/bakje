@@ -5,6 +5,7 @@
 // 이름·키·카드·결제자는 모두 지어낸 시험 값이에요(진짜 비밀 값 아님).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import nodeCrypto from 'node:crypto';
 import {
   loadBilling, setupBilling as setup, billingKey, payment, ok, row, entOf, sha, assertNoSecrets, STORE, SECRET, BILL_CHANNEL, BILL_LIVE_CHANNEL, BILL_TEST_CHANNEL,
   SUB_CARD, SUB_LIVE, BILLING, PAYER, DAY, AFTER_JAN
@@ -47,6 +48,23 @@ async function turnOn(s, who, body, { key = {}, customer } = {}) {
 }
 const openerOf = (s) => { const m = loadBilling(['openText']); m.makeHandler({ db: s.db, env: (k) => s.env[k] }); return m.openText; };
 const quietConsole = { log() {}, info() {}, warn() {}, error() {}, debug() {} };
+// 운영자 가격 설정(bj_settings billing)을 그 자리에서 바꿈
+const price = (s, prices) => { s.T.bj_settings.find((x) => x.key === 'billing').value = { ...BILLING, prices: { ...BILLING.prices, ...prices } }; };
+// 운영자 앱 푸시 제목 엿보기: 운영자(mOp) 기기 하나를 넣고, 푸시 본문을 잠그기(AES-GCM) 직전의 글({title, …})을 모은다
+//  (푸시 주소는 가짜 인터넷이 모르는 곳이라 보내기는 실패 — 함수는 기록만 남기고 넘어감)
+async function pushTitles(s, fn) {
+  const ecdh = nodeCrypto.createECDH('prime256v1');
+  ecdh.generateKeys();
+  s.T.bj_push_subs.push({ id: 'ptest0000001', member: 'mOp', endpoint: 'https://web.push.apple.com/test-endpoint', p256dh: ecdh.getPublicKey().toString('base64url'),
+    auth: nodeCrypto.randomBytes(16).toString('base64url'), label: '시험 폰', created: 1 });
+  const subtle = globalThis.crypto.subtle, orig = subtle.encrypt, seen = [];
+  subtle.encrypt = function (alg, key, data) {
+    try { const t = new TextDecoder().decode(data); if (t.startsWith('{"title"')) seen.push(JSON.parse(t.slice(0, -1)).title); } catch { /* 다른 글 */ }
+    return orig.call(subtle, alg, key, data);
+  };
+  try { await fn(); } finally { subtle.encrypt = orig; }
+  return seen;
+}
 // 미리 있는 구독 줄(지어낸 잠근 값)
 const subSeed = (id, member, state, more = {}) => ({ id, member, plan: 'munchkin', months: 1, amount: 3000, album: null, state, billing_key: null, key_hash: null, key_gone: true,
   issue_id: 'mk-i' + id.slice(1, 12).padEnd(11, '0'), card_label: '', channel: null, test_only: false, cycle: 0, next_at: null, tries: 0, lock_at: null,
@@ -517,7 +535,7 @@ test('첫 결제 답 끊김: POST 끊김 + GET PAID → 성공과 같음 · POST
   assert.equal(posts(u).length, 1, '새로 결제하지 않음');
   assert.equal(entOf(u, 'mDj', 'munchkin'), K('2027-01-31T00:00'), '기간은 한 번');
   assert.equal(subOf(u, c.r.sub.id).next_at, K('2027-01-28T10:00'));
-  // pending 인 구독에 다른 빌링키 → 409(앞 결제 확인 중) · 지우지 않음
+  // pending 인 구독에 다른 빌링키 → 409(앞 결제 확인 중) · 그 새 키는 아무 구독도 안 쓰니 지움(고침 라운드 1 Minor 2) · 앞 키는 그대로
   const v = setup({ now: NOW, card: SUB_LIVE });
   v.net.chargeWith(() => { v.net.setDown(true); return 'LOST_NONE'; });
   const d = await turnOn(v, 'mDj', { plan: 'munchkin', months: 1 });
@@ -527,12 +545,106 @@ test('첫 결제 답 끊김: POST 끊김 + GET PAID → 성공과 같음 · POST
   const dOther = await v.call('mDj', 'sub-key', { id: d.r.sub.id, billingKey: other.billingKey });
   assert.equal(dOther.status, 409);
   assert.equal(dOther.body.error, CHECKING);
-  assert.equal(deletes(v).length, 0);
+  const dd = deletes(v);
+  assert.equal(dd.length, 1);
+  assert.equal(dd[0].url, `https://api.portone.io/billing-keys/${encodeURIComponent(other.billingKey)}`);
+  assert.equal(v.net.keys[d.k.billingKey].status, 'ISSUED', '앞 키는 안 지움');
   assert.equal(subOf(v, d.r.sub.id).key_hash, sha(d.k.billingKey), '앞 키 그대로');
+  assert.equal(subOf(v, d.r.sub.id).key_gone, false);
+  assert.equal(subOf(v, d.r.sub.id).state, 'ready');
+});
+
+test('앞 시도 먼저 조회가 가격 검사보다 먼저(고침 라운드 1 Important 1): 결제는 됐는데 답·조회가 끊김 → 그새 가격이 0·2500 이 돼도 같은 키로 다시 오면 그 결제로 마침', async () => {
+  for (const newPrice of [0, 2500]) {
+    const s = setup({ now: NOW, card: SUB_LIVE });
+    s.net.chargeWith(() => { s.net.setDown(true); return 'LOST_PAID'; });
+    const a = await turnOn(s, 'mDj', { plan: 'munchkin', months: 1 });
+    assert.equal(ok(a.res).state, 'pending', String(newPrice));
+    s.net.setDown(false);
+    price(s, { munchkin: newPrice });
+    const again = ok(await s.call('mDj', 'sub-key', { id: a.r.sub.id, billingKey: a.k.billingKey }));
+    assert.equal(again.state, 'active', String(newPrice));
+    assert.equal(again.message, undefined, String(newPrice));
+    assert.equal(posts(s).length, 1, newPrice + ' 새로 결제하지 않음');
+    assert.equal(deletes(s).length, 0, newPrice + ' 키를 지우지 않음');
+    const o = row(s, a.r.order.id);
+    assert.equal(o.state, 'paid', String(newPrice));
+    assert.equal(o.amount, 3000, newPrice + ' 이미 낸 금액 그대로');
+    assert.equal(o.pay_channel, 'LIVE', String(newPrice));
+    assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-01-31T00:00'), String(newPrice));
+    const sub = subOf(s, a.r.sub.id);
+    assert.equal(sub.state, 'active', String(newPrice));
+    assert.equal(sub.cycle, 1, String(newPrice));
+    assert.equal(sub.next_at, K('2027-01-28T10:00'), String(newPrice));
+    assert.equal(sub.key_gone, false, String(newPrice));
+    assert.equal(s.net.hooks.filter((t) => t.startsWith('🔁 자동 결제 3,000원')).length, 1, String(newPrice));
+  }
+});
+
+test('이미 paid 로 끝난 첫 신청에 같은 키가 다시 옴(고침 라운드 1 Minor 4): 다음 결제일 = nextAtOf(max(지금 끝, 그 결제의 결제 전 끝)) — 기간 늘리기가 실패했어도 곧바로 2회차가 되지 않음 · 늘렸으면 한 달 밀리지 않음', async () => {
+  for (const granted of [false, true]) {
+    const s = setup({ now: NOW, card: SUB_LIVE });
+    s.net.chargeWith(() => { s.net.setDown(true); return 'LOST_PAID'; });
+    const a = await turnOn(s, 'mDj', { plan: 'munchkin', months: 1 });
+    assert.equal(ok(a.res).state, 'pending');
+    s.net.setDown(false);
+    // 다른 길(예약 작업 정리·웹훅)이 먼저 paid 로 마침 — granted false 면 기간 늘리기가 실패한 것
+    Object.assign(row(s, a.r.order.id), { state: 'paid', done: NOW + 60000, pay_at: NOW, pay_channel: 'LIVE' });
+    if (granted) s.T.bj_entitlements.push({ member: 'mDj', product: 'munchkin', until: K('2027-01-31T00:00') });
+    s.setNow(NOW + 2 * DAY);
+    const again = ok(await s.call('mDj', 'sub-key', { id: a.r.sub.id, billingKey: a.k.billingKey }));
+    assert.equal(again.state, 'active', String(granted));
+    assert.equal(posts(s).length, 1, String(granted));
+    const sub = subOf(s, a.r.sub.id);
+    assert.equal(sub.state, 'active', String(granted));
+    assert.equal(sub.cycle, 1, String(granted));
+    assert.equal(sub.next_at, K('2027-01-28T10:00'), String(granted));
+  }
+});
+
+test('결제 없이 켜기(key)의 마지막 update 가 빗나가면(그새 끝남) 409(고침 라운드 1 Minor 3)', async () => {
+  const s = setup({ now: AFTER_JAN, card: SUB_LIVE, ents: [{ member: 'mDj', product: 'munchkin', until: K('2027-02-15T00:00') }] });
+  const r = ok(await start(s, 'mDj', { plan: 'munchkin', months: 1, start: 'key' }));
+  const k = keyFor(s, r.issue, 'mDj');
+  // 켜는 update 바로 앞에 다른 길이 이 구독을 끝냄
+  const from = s.db.from;
+  s.db.from = (name) => {
+    const b = from(name);
+    if (name === 'bj_subs') { const up = b.update; b.update = (v) => { if (v.state === 'active') subOf(s, r.sub.id).state = 'canceled'; return up(v); }; }
+    return b;
+  };
+  const res = await s.call('mDj', 'sub-key', { id: r.sub.id, billingKey: k.billingKey });
+  assert.equal(res.status, 409);
+  assert.equal(res.body.error, ENDED);
+  assert.equal(subOf(s, r.sub.id).state, 'canceled');
+  assert.equal(subOf(s, r.sub.id).next_at, null);
+  assert.equal(subOf(s, r.sub.id).lock_at, null);
+});
+
+test('자동 결제 푸시 제목(고침 라운드 1 Minor 5): 환불이 필요할 때(테스트 신청에 실제 돈·금액 다름)만 제목 뒤 " ⚠️ 환불 필요" · 그 밖은 "🔁 자동 결제 ○○원" · 카드 1회 제목은 그대로', async () => {
+  const sub = subSeed('spush0000001', 'mDj', 'ready', { key_gone: false, billing_key: 'v1.made-up-sealed-0001', key_hash: 'made-up-hash-0001' });
+  const subOrder = (id, more = {}) => orderSeed(id, 'mDj', '밤톨', { sub: 'spush0000001', sub_cycle: 1, ...more });
+  const cases = [
+    ['테스트 신청 + 실제 돈', subOrder('opush0000001', { test_only: true }), {}, '🔁 자동 결제 3,000원 ⚠️ 환불 필요'],
+    ['금액 다름', subOrder('opush0000002'), { amount: { total: 9900 } }, '🔁 자동 결제 3,000원 ⚠️ 환불 필요'],
+    ['TEST 채널', subOrder('opush0000003'), { channel: { ...BILL_TEST_CHANNEL } }, '🔁 자동 결제 3,000원'],
+    ['결제됨', subOrder('opush0000004'), {}, '🔁 자동 결제 3,000원'],
+    ['카드 1회 테스트 신청 + 실제 돈', orderSeed('opush0000005', 'mDj', '밤톨', { test_only: true }), {}, '⚠️ 테스트 결제 신청에 실제 결제 3,000원'],
+    ['카드 1회 금액 다름', orderSeed('opush0000006', 'mDj', '밤톨'), { amount: { total: 9900 } }, '⚠️ 카드 결제가 신청과 달라요']
+  ];
+  for (const [what, order, over, want] of cases) {
+    const s = setup({ now: NOW, card: SUB_LIVE, subs: [sub], orders: [order] });
+    const titles = await pushTitles(s, async () => {
+      const m = loadBilling(['finishCard'], { console: quietConsole });
+      m.makeHandler({ db: s.db, env: (k) => s.env[k], fetch: s.net.fetch, clock: () => NOW });
+      const o = row(s, order.id);
+      await m.finishCard(structuredClone(o), NOW, payment(o, over));
+    });
+    assert.deepEqual(titles, [want], what);
+  }
 });
 
 test('켜는 사이 가격이 바뀜: 준비 중(0)이 되면 결제하지 않음(P8 — 구독 canceled·last_error price·카드 등록 지움) · 내리면 첫 회차도 내린 값(min(동의한 금액, 지금 가격))', async () => {
-  const price = (s, prices) => { s.T.bj_settings.find((x) => x.key === 'billing').value = { ...BILLING, prices: { ...BILLING.prices, ...prices } }; };
   const s = setup({ now: NOW, card: SUB_LIVE });
   const r = ok(await start(s, 'mDj', { plan: 'munchkin', months: 1 }));
   price(s, { munchkin: 0 });
