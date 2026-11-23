@@ -153,6 +153,7 @@ a { color: inherit; }
   :root { --pick-cell: #3d1d2b; --pick-cell-line: #5c2b42; --pick-num: #ff8fb3; --pick-open: #2b2b2b; --pick-blank: #a8a8a8; }
 }
 .pick-slot { margin: 0 0 32px; }
+.renew-top { margin: 20px 0 0; }   /* 앨범 맨 위 결제 7일 전 띠(.notice 그대로 — 자리만 띄움, 전체 검토 고침 9) */
 .pick { border: 1px solid var(--line); border-radius: 16px; background: var(--bg); }
 .pick.live { padding: 20px 22px 22px; box-shadow: 0 6px 24px rgba(255, 48, 64, .07); }
 .pick-in { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
@@ -790,6 +791,7 @@ label, .label { font-size: 13px; font-weight: 600; color: var(--ink); margin-top
   .pf-actions .btn { width: 100%; }
   .hl { gap: 16px; padding: 0 16px 20px; }
   .pick-slot { margin: 0 12px 18px; }
+  .renew-top { margin: 12px 12px 0; }
   .pick { border-radius: 14px; }
   .pick.live { padding: 14px 14px 16px; }
   .pick-in { gap: 12px; }

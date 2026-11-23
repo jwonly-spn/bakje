@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   loadBilling, fakeDb, setupBilling as setup, billingKey, ok, row, entOf, sha, assertNoSecrets,
-  SUB_LIVE, BILLING, PAYER, DAY, SUB_DATA_KEY, RENEW_KEY, STORE, BILL_CHANNEL
+  SUB_LIVE, BILLING, PAYER, DAY, SUB_DATA_KEY, RENEW_KEY, STORE, BILL_CHANNEL, BILL_TEST_CHANNEL
 } from './helpers/billing-fakes.mjs';
 
 const K = (s) => Date.parse(s + ':00+09:00');   // 'YYYY-MM-DDTHH:mm' 한국 시각
@@ -21,7 +21,7 @@ const LOCKED = '처리하고 있어요. 잠시 뒤 다시 해 주세요.';
 const PAY_WAIT = '결제를 확인하고 있어요. 잠시 뒤 내 정보 › 이용권에서 확인해 주세요.';
 const ONLY_TEST = '테스트 구독만 할 수 있어요.';
 const OPS_ONLY = '운영자만 할 수 있어요.';
-const ZERO = { ok: true, charged: 0, failed: 0, moved: 0, stopped: 0, cleaned: 0 };
+const ZERO = { ok: true, charged: 0, failed: 0, moved: 0, stopped: 0, cleaned: 0, skipped: 0, errors: 0 };   // renew-run 답(skipped·errors — 전체 검토 고침 6)
 const END = K('2027-01-31T00:00');
 const ALBUM = { id: 'amunchi', name: '먼치 추억앨범', state: 'active', paid_until: END };
 const OWN = { album: 'amunchi', member: 'mDj', created: 1 };
@@ -400,11 +400,13 @@ test('카드 바꾸기 — 예약 작업과 겹침(M1): 실패 중·결제할 �
 test('카드 바꾸기 — 같은 키를 다시 보냄(옛 키 = 새 키) → 지우지 않음 · 다른 구독이 쥔 키 → 409 · 옛 키 지우기 실패(500)여도 바꾸기는 됨', async () => {
   const NOW = K('2027-02-10T12:00');
   const { s, keys } = await prep(NOW, {
-    subs: [['ssame0000001', 'mDj', { next_at: K('2027-02-27T10:00') }], ['sother000001', 'mKg', { next_at: K('2027-02-27T10:00') }]],
+    // 조회 답에 이 구독의 issueId·회원 번호(없으면 400 — 전체 검토 고침 2) · 다른 구독이 쥔 키도 포트원 답은 내 것이라 해도 DB 유일 색인이 막음(409)
+    subs: [['ssame0000001', 'mDj', { next_at: K('2027-02-27T10:00') }, { issueId: 'mk-isame0000001', customer: { id: 'mDj', name: PAYER.name, phoneNumber: PAYER.phone, email: PAYER.email } }],
+      ['sother000001', 'mKg', { next_at: K('2027-02-27T10:00') }, { issueId: 'mk-isame0000001', customer: { id: 'mDj', name: PAYER.name, phoneNumber: PAYER.phone, email: PAYER.email } }]],
     ents: [{ member: 'mDj', product: 'munchkin', until: K('2027-03-02T00:00') }]
   });
   const [mine, other] = keys;
-  // 지금 쥔 키 그대로(조회 답에 issueId 없음 — 이 구독 것으로 봄)
+  // 지금 쥔 키 그대로(조회 답의 issueId 가 이 구독 것)
   const same = ok(await s.call('mDj', 'sub-key', { id: 'ssame0000001', billingKey: mine.billingKey }));
   assert.equal(same.state, 'active');
   assert.equal(deletes(s).length, 0, '자기 줄이 쥔 키는 안 지움');
@@ -465,7 +467,8 @@ test('운영자: ops-subs counts {on:3, failing:1, today:1, tomorrow:1}(1/27 12:
   const NOW = K('2027-01-27T12:00');
   const { s, keys } = await prep(NOW, {
     subs: [['sopsnext0001', 'mKg', { plan: 'bundle', months: 12, amount: 50000, next_at: K('2027-01-28T10:00') }],
-      ['sopsfail0001', 'mEtc', { state: 'failing', tries: 1, next_at: K('2027-01-30T10:00'), last_error: 'card', test_only: true }],
+      // 테스트 구독은 TEST 채널로 저장·등록(어긋나면 결제 전에 멈춤 — 전체 검토 고침 1)
+      ['sopsfail0001', 'mEtc', { state: 'failing', tries: 1, next_at: K('2027-01-30T10:00'), last_error: 'card', test_only: true, channel: 'TEST' }, { channels: [{ ...BILL_TEST_CHANNEL }] }],
       ['sopsday00001', 'mDj', { next_at: K('2027-01-27T10:00') }],
       ['sopsoff00001', 'mDj', { state: 'canceled', canceled: NOW - DAY, next_at: null, ...NO_KEY }],
       ['sopsstop0001', 'mKg', { state: 'stopped', next_at: null, ...NO_KEY }],
@@ -477,7 +480,7 @@ test('운영자: ops-subs counts {on:3, failing:1, today:1, tomorrow:1}(1/27 12:
   assert.equal(subOf(s, 'sopsfail0001').next_at, K('2027-01-30T10:00'));
   const r = ok(await s.call('mOp', 'ops-subs'));
   assert.deepEqual(Object.keys(r).sort(), ['counts', 'ok', 'subs']);
-  assert.deepEqual(r.counts, { on: 3, failing: 1, today: 1, tomorrow: 1 });
+  assert.deepEqual(r.counts, { on: 3, failing: 1, today: 1, tomorrow: 1, late: 1 });   // late: 1/27 10:00 이 15분 넘게 지남(전체 검토 고침 6)
   assert.deepEqual(r.subs, [
     { id: 'sopsday00001', nick: '밤톨', plan: 'munchkin', months: 1, charge: 3000, state: 'active', nextAt: K('2027-01-27T10:00'), tries: 0, testOnly: false, cardLabel: '먼치카드 ****1234', cycle: 1 },
     { id: 'sopsnext0001', nick: '심사', plan: 'bundle', months: 12, charge: 50000, state: 'active', nextAt: K('2027-01-28T10:00'), tries: 0, testOnly: false, cardLabel: '먼치카드 ****1234', cycle: 1 },
@@ -494,7 +497,7 @@ test('운영자: ops-subs counts {on:3, failing:1, today:1, tomorrow:1}(1/27 12:
   assert.equal(deletes(s).length, 1);
   assert.equal(deletes(s)[0].url, keyUrl(keys[0]));
   fail(await s.call('mOp', 'ops-sub-cancel', { id: 'snone0000001' }), 404, NOT_FOUND);
-  assert.deepEqual(ok(await s.call('mOp', 'ops-subs')).counts, { on: 2, failing: 1, today: 1, tomorrow: 0 });
+  assert.deepEqual(ok(await s.call('mOp', 'ops-subs')).counts, { on: 2, failing: 1, today: 1, tomorrow: 0, late: 1 });
   // 다음 결제를 지금으로(테스트 구독만 — failing 은 그대로 failing)
   const n = ok(await s.call('mOp', 'ops-sub-now', { id: 'sopsfail0001' }));
   assert.deepEqual(Object.keys(n).sort(), ['ok', 'sub']);
@@ -534,7 +537,7 @@ test('운영자 ops-subs 오늘·내일은 한국 날짜(1/27 23:30 — UTC 로�
     subs: [['sday00000001', 'mDj', { next_at: K('2027-01-27T00:00') }], ['stmr00000001', 'mKg', { next_at: K('2027-01-28T00:00') }],
       ['stmr00000002', 'mEtc', { state: 'failing', tries: 1, next_at: K('2027-01-28T23:59') }], ['slater000001', 'mOp', { next_at: K('2027-01-29T00:00') }]]
   });
-  assert.deepEqual(ok(await s.call('mOp', 'ops-subs')).counts, { on: 4, failing: 1, today: 1, tomorrow: 2 });
+  assert.deepEqual(ok(await s.call('mOp', 'ops-subs')).counts, { on: 4, failing: 1, today: 1, tomorrow: 2, late: 1 });
   // 200개 넘게 켜져 있으면 목록은 200개 · 셈은 전부
   const many = Array.from({ length: 205 }, (_, i) => ({ id: 'mM' + String(i).padStart(3, '0'), login_id: 'many' + i, nickname: '밤톨' + i, verified: false, state: 'active', is_admin: false, role: 'dj' }));
   const big = setup({ now: NOW, card: SUB_LIVE, members: [{ id: 'mOp', login_id: 'opsmunchi', nickname: '운영', verified: false, state: 'active', is_admin: true, role: 'dj' }, ...many],

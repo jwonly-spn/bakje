@@ -17,7 +17,7 @@ const NOW = K('2027-01-28T10:00');               // 1/1 전에 켠 1개월 자�
 const END = K('2027-01-31T00:00');
 const MUNCHKIN_END = [{ member: 'mDj', product: 'munchkin', until: END }];
 const PAID = 'Transaction.Paid';
-const ZERO = { ok: true, charged: 0, failed: 0, moved: 0, stopped: 0, cleaned: 0 };
+const ZERO = { ok: true, charged: 0, failed: 0, moved: 0, stopped: 0, cleaned: 0, skipped: 0, errors: 0 };   // renew-run 답(skipped·errors — 전체 검토 고침 6)
 const CANCEL_HEAD = '↩️ 카드 결제가 취소됐어요 — 이용 기간은 그대로예요';
 const KEY_GONE_HEAD = '⚠️ 등록 카드가 지워져 자동 갱신 멈춤';
 const LATE = '⚠️ 취소한 신청에 결제가 들어왔어요 — 환불 필요';
@@ -65,11 +65,12 @@ const run = async (s) => ok(await s.renew());
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const snap = (s) => JSON.stringify([s.T.bj_subs, s.T.bj_orders, s.T.bj_entitlements, s.T.bj_albums]);
 // 서명이 맞기 전엔 DB 를 한 번도 부르지 않는지 — 함수가 쓰는 db 의 from·rpc 를 센다(같은 물건을 함수가 쥐고 있음)
+//  tables·rpcs = 부른 표 이름·fp_hit 열쇠(401 이면 하루 한 번 알림용 fp_hit 와 알림 보내기만 — 전체 검토 고침 3)
 function spy(s) {
-  const n = { db: 0 };
+  const n = { db: 0, tables: [], rpcs: [] };
   const from = s.db.from, rpc = s.db.rpc;
-  s.db.from = (...a) => { n.db++; return from(...a); };
-  s.db.rpc = (...a) => { n.db++; return rpc(...a); };
+  s.db.from = (...a) => { n.db++; n.tables.push(a[0]); return from(...a); };
+  s.db.rpc = (...a) => { n.db++; n.rpcs.push(a[1]?.p_key); return rpc(...a); };
   return n;
 }
 // 웹훅 요청의 머리말을 바꿔 다시 만듦(over 의 값이 null 이면 그 머리말 뺌)
@@ -149,7 +150,7 @@ test('비밀 값 모양: whsec_ 없이 base64 만이어도 같은 열쇠 · 서�
   noSecrets(b.s, [], [right.slice(3)]);
 });
 
-test('서명 틀림·5분 넘음·머리말 없음 → 401 {ok:false} · 비밀 값 없음 → 503 · 4097자 → 413 — 모두 DB·포트원을 한 번도 부르지 않고 아무것도 안 바뀜', async () => {
+test('서명 틀림·5분 넘음·머리말 없음 → 401 {ok:false} · 비밀 값 없음 → 503 · 4097자 → 413 — 모두 표·포트원을 건드리지 않고 아무것도 안 바뀜(401 은 하루 한 번 알림만 — 전체 검토 고침 3)', async () => {
   const { s, o, pid } = await cardOrder();
   s.net.payments[pid] = payment(o);
   const before = snap(s);
@@ -189,10 +190,15 @@ test('서명 틀림·5분 넘음·머리말 없음 → 401 {ok:false} · 비밀 
     assert.equal(r.status, 401, what);
     assert.deepEqual(r.body, { ok: false }, what);
   }
-  assert.equal(n.db, 0, '서명이 맞기 전엔 DB 를 부르지 않음');
+  // 401 마다 fp_hit(bj401:hook) 한 번 · 알림은 하루 한 번(그때만 운영자 알림이 읽는 표) — 신청·구독·기간 표는 부르지 않음
+  assert.deepEqual(n.rpcs, cases.map(() => 'bj401:hook'), '401 마다 하루 한 번 세기만');
+  assert.ok(n.tables.every((x) => ['bj_members', 'bj_push_subs', 'bj_orders'].includes(x)), '알림 보내기가 읽는 표만: ' + n.tables.join(','));
   assert.equal(s.net.calls.length, 0, '서명이 맞기 전엔 포트원을 부르지 않음');
   assert.equal(snap(s), before);
-  assert.equal(s.net.hooks.length, 0);
+  assert.equal(s.net.hooks.length, 1, '운영자 알림은 하루 한 번');
+  assert.equal(s.net.hooks[0].split('\n')[0], '⚠️ 포트원 웹훅 서명이 맞지 않아요 — 비밀 값을 확인해 주세요');
+  assert.equal(s.logs.filter((l) => l.startsWith('portone 웹훅 401 ')).length, cases.length, '401 마다 값 없이 한 줄');
+  const seen = n.db;
   // 본문 4097자 → 413(서명이 맞아도 · 머리말이 없어도 — 크기를 먼저 봄) · 4096자는 받음
   const sized = (len) => {
     const base = JSON.stringify({ type: 'Transaction.Ready', data: { storeId: STORE, paymentId: pid, pad: '' } });
@@ -205,7 +211,7 @@ test('서명 틀림·5분 넘음·머리말 없음 → 401 {ok:false} · 비밀 
     assert.equal(r.status, 413);
     assert.deepEqual(r.body, { ok: false });
   }
-  assert.equal(n.db, 0);
+  assert.equal(n.db, seen, '413 은 DB 를 부르지 않음');
   assert.deepEqual(ok(await send(s, webhookRequest('', {}, { now, raw: sized(4096) }))), { ok: true });
   assert.equal(s.net.calls.length, 0);
   assert.equal(snap(s), before);
@@ -629,7 +635,7 @@ test('고침 라운드 1 — 정방향 겹침: 예약 결제가 신청을 paid �
 test('고침 라운드 1 — 역방향 겹침: 답이 끊겨 pending 인 회차를 웹훅이 paid 로 바꾼 직후·기간을 늘리기 전(50ms 늦춤)에 예약 작업이 돎 → 잠긴 구독은 건드리지 않음(ZERO) · 웹훅이 마침 → next_at 2/27 10:00(2/24 아님) · POST 한 번', async () => {
   const { s, keys } = await prep(NOW, { subs: [['srenew000001', 'mDj']], ents: MUNCHKIN_END });
   s.net.chargeWith(() => { s.net.setDown(true); return 'LOST_PAID'; });
-  assert.deepEqual(await run(s), ZERO);
+  assert.deepEqual(await run(s), { ...ZERO, skipped: 1 });
   s.net.setDown(false);
   s.net.chargeWith(null);
   const o = subOrders(s, 'srenew000001')[0];
@@ -655,7 +661,7 @@ test('고침 라운드 1 — 잠긴 구독(예약 결제·카드 등록·끄기 
   const lost = async () => {
     const { s, keys } = await prep(NOW, { subs: [['srenew000001', 'mDj']], ents: MUNCHKIN_END });
     s.net.chargeWith(() => { s.net.setDown(true); return 'LOST_PAID'; });
-    assert.deepEqual(await run(s), ZERO);
+    assert.deepEqual(await run(s), { ...ZERO, skipped: 1 });
     s.net.setDown(false);
     s.net.chargeWith(null);
     s.setNow(NOW + 3 * 60000);
@@ -824,7 +830,7 @@ test('늦은 결제 (나): ready 구독의 첫 결제 답·조회가 끊겨 pend
 test('늦은 결제 (다): 예약 결제(active) 답·조회가 끊겨 pending 인 회차에 Transaction.Paid → paid · cycle +1 · next_at 2/27 10:00 · 기간 3/2 · 다음 차례 결제 없음 / 그 결제가 취소되면 ↩️ 알림(회차 표시)', async () => {
   const { s, keys } = await prep(NOW, { subs: [['srenew000001', 'mDj']], ents: MUNCHKIN_END });
   s.net.chargeWith(() => { s.net.setDown(true); return 'LOST_PAID'; });
-  assert.deepEqual(await run(s), ZERO);
+  assert.deepEqual(await run(s), { ...ZERO, skipped: 1 });
   s.net.setDown(false);
   s.net.chargeWith(null);
   const o = subOrders(s, 'srenew000001')[0];

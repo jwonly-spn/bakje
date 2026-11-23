@@ -16,7 +16,7 @@ const END = K('2027-01-31T00:00');               // 지금 끝나는 날
 const ALBUM = { id: 'amunchi', name: '먼치 추억앨범', state: 'active', paid_until: END };
 const OWN = { album: 'amunchi', member: 'mDj', created: 1 };
 const STOP = '⚠️ 자동 갱신 멈춤';
-const ZERO = { ok: true, charged: 0, failed: 0, moved: 0, stopped: 0, cleaned: 0 };
+const ZERO = { ok: true, charged: 0, failed: 0, moved: 0, stopped: 0, cleaned: 0, skipped: 0, errors: 0 };   // renew-run 답(skipped·errors — 전체 검토 고침 6)
 const MUNCHKIN_END = [{ member: 'mDj', product: 'munchkin', until: END }];
 const BUNDLE_END = [{ member: 'mDj', product: 'munchkin', until: END }, { member: 'mDj', product: 'album', until: END }];
 
@@ -147,7 +147,7 @@ test('동시 두 번(시험 4): 포트원 늦춤 + renew-run 두 번 동시 → 
 test('답 끊김(시험 5): 첫 차례 POST·GET 모두 끊김(결제는 PAID) → 신청 pending·tries 0 · 다음 차례 → GET PAID 로 마침 · POST 늘지 않음 · cycle 2 · next_at 2/27 10:00(H2 — 3/29 아님)', async () => {
   const { s, keys } = await prep({ subs: [['srenew000001', 'mDj']], ents: MUNCHKIN_END });
   s.net.chargeWith(() => { s.net.setDown(true); return 'LOST_PAID'; });
-  assert.deepEqual(await run(s), ZERO);
+  assert.deepEqual(await run(s), { ...ZERO, skipped: 1 }, '결과를 아직 모름(전체 검토 고침 6 — 답에 셈)');
   s.net.setDown(false);
   s.net.chargeWith(null);
   const os = subOrders(s, 'srenew000001');
@@ -262,7 +262,7 @@ test('P6: 계좌이체·카드 1회로 기간이 늘면 그 회원의 active·te
   const { s, keys } = await prep({
     members: [...MEMBERS, extra],
     subs: [
-      ['stest0000001', 'mDj', { test_only: true }],
+      ['stest0000001', 'mDj', { test_only: true, channel: 'TEST' }],
       ['slock0000001', 'mKg', { lock_at: K('2027-01-20T11:55') }],
       ['sfail0000001', 'mEtc', { state: 'failing', tries: 1, next_at: K('2027-01-29T10:00') }],
       ['slate0000001', 'mStar', { next_at: K('2027-04-01T10:00') }]
@@ -321,7 +321,7 @@ test('탈퇴·막힘·운영자(시험 9·P4): member null → POST 0·canceled�
   assert.equal(deletes(op.s).length, 1);
   noSecrets(op.s, op.keys);
 
-  const opTest = await prep({ subs: [['sop000000002', 'mOp', { test_only: true }, { channels: [{ ...BILL_TEST_CHANNEL }] }]] });
+  const opTest = await prep({ subs: [['sop000000002', 'mOp', { test_only: true, channel: 'TEST' }, { channels: [{ ...BILL_TEST_CHANNEL }] }]] });
   assert.deepEqual(await run(opTest.s), { ...ZERO, charged: 1 });
   sub = subOf(opTest.s, 'sop000000002');
   assert.equal(sub.state, 'active');
@@ -335,7 +335,7 @@ test('탈퇴·막힘·운영자(시험 9·P4): member null → POST 0·canceled�
   noSecrets(opTest.s, opTest.keys);
 
   // P5: test_only 구독은 미룸을 보지 않음(운영자 "다음 결제를 지금으로"가 먹게) — 기간이 3/2 까지 있어도 결제(test)
-  const far = await prep({ subs: [['stest0000001', 'mDj', { test_only: true }, { channels: [{ ...BILL_TEST_CHANNEL }] }]], ents: [{ member: 'mDj', product: 'munchkin', until: K('2027-03-02T00:00') }] });
+  const far = await prep({ subs: [['stest0000001', 'mDj', { test_only: true, channel: 'TEST' }, { channels: [{ ...BILL_TEST_CHANNEL }] }]], ents: [{ member: 'mDj', product: 'munchkin', until: K('2027-03-02T00:00') }] });
   assert.deepEqual(await run(far.s), { ...ZERO, charged: 1 });
   assert.equal(subOrders(far.s, 'stest0000001')[0].state, 'test');
   assert.equal(entOf(far.s, 'mDj', 'munchkin'), K('2027-03-02T00:00'), '테스트라 기간 그대로');
@@ -404,7 +404,7 @@ test('앨범(시험 14 뒤쪽): 구독 앨범이 지워짐(album null · cycle �
   assert.equal(stops(other.s).length, 1);
   noSecrets(other.s, other.keys);
 
-  const test0 = await prep({ subs: [['salbum000002', 'mDj', { plan: 'album', album: null, test_only: true }, { channels: [{ ...BILL_TEST_CHANNEL }] }]] });
+  const test0 = await prep({ subs: [['salbum000002', 'mDj', { plan: 'album', album: null, test_only: true, channel: 'TEST' }, { channels: [{ ...BILL_TEST_CHANNEL }] }]] });
   assert.deepEqual(await run(test0.s), { ...ZERO, charged: 1 });
   assert.equal(subOrders(test0.s, 'salbum000002')[0].state, 'test');
   assert.equal(stops(test0.s).length, 0);
@@ -415,7 +415,7 @@ test('앨범(시험 14 뒤쪽): 구독 앨범이 지워짐(album null · cycle �
 
 test('두 번째 성공(시험 13·M3): (sub, 2) paid 신청이 이미 있고(기간도 이미 늘림) (sub, 2) pending 신청의 결제도 PAID → 기간은 한 번만 · 그 신청 canceled·note 같은 회차 두 번째 결제·알림 환불 필요 · 회차 맞춤 · 새 결제 없음', async () => {
   const sid = 'stwice000001';
-  const paid = orderSeed('otwice000001', 'mDj', '밤톨', { sub: sid, sub_cycle: 2, state: 'paid', done: NOW - 30 * 60000, pay_at: NOW - 30 * 60000, pay_channel: 'LIVE' });
+  const paid = orderSeed('otwice000001', 'mDj', '밤톨', { sub: sid, sub_cycle: 2, state: 'paid', done: NOW - 30 * 60000, pay_at: NOW - 30 * 60000, pay_channel: 'LIVE', granted: NOW - 30 * 60000 });
   const pend = orderSeed('otwice000002', 'mDj', '밤톨', { sub: sid, sub_cycle: 2, created: NOW - 20 * 60000 });
   const { s, keys } = await prep({ subs: [[sid, 'mDj']], ents: [{ member: 'mDj', product: 'munchkin', until: K('2027-03-02T00:00') }], orders: [paid, pend] });
   s.net.payments['mk-otwice000002'] = payment(pend, { paidAt: '2027-01-28T00:40:00Z' });
@@ -454,7 +454,7 @@ test('앞 시도 먼저(다섯 겹 ②): 이번 회차 pending 신청 — 결제
     const { s, keys } = await prep({ subs: [['srenew000001', 'mDj']], ents: MUNCHKIN_END, orders: [pend] });
     if (what === 'down') s.net.setDown(true);
     else s.net.payments[pend.pay_id] = payment(pend, { status: 'PENDING' });
-    assert.deepEqual(await run(s), ZERO, what);
+    assert.deepEqual(await run(s), { ...ZERO, skipped: 1 }, what);
     s.net.setDown(false);
     assert.equal(posts(s).length, 0, what);
     assert.equal(row(s, 'oprior000001').state, 'pending', what);
@@ -546,7 +546,7 @@ test('결제 거절(POST 가 답했는데 결제 없음) → 실패로 셈(끊�
 
   const lost = await prep({ subs: [['srenew000001', 'mDj']], ents: MUNCHKIN_END });
   lost.s.net.chargeWith(() => 'LOST_NONE');
-  assert.deepEqual(await run(lost.s), ZERO);
+  assert.deepEqual(await run(lost.s), { ...ZERO, skipped: 1 });
   sub = subOf(lost.s, 'srenew000001');
   assert.equal(sub.tries, 0);
   assert.equal(sub.state, 'active');

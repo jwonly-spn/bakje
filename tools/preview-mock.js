@@ -18,6 +18,8 @@
 //   · ops-subs = 자동 갱신 넷(오늘 결제 · 실패 중 · 🧪 테스트 · 1년) · ops-subs-0 = 켜진 것 없음 · mock_busy=1 이면 끄기·지금으로가 409(결제 중)
 //   · 로그인: 아무 아이디·비밀번호 → 운영자(info.admin 은 운영자 앱에서만 true) · 시험용 window.__bjOps = 운영자 가짜 장부(이 페이지 메모리에만)
 //   · 닉네임·입금자명·카드 이름은 모두 지어낸 것(달무리·밤톨·먼치·초코칩 · 달빛카드·별빛카드·구름카드)
+//  전체 검토 고침(11/24): &own=1 = 로그인한 밤톨이 이 앨범(먼치)의 주인(앨범 맨 위 7일 띠 사진용) · 운영자 &late=1 = 달무리의 결제 차례가 2시간 지남(counts.late)
+//   · sub-cancel 은 서버처럼 카드 등록 전(카드 이름 없음) ready 면 그 구독의 기다리는 첫 신청도 정리
 (() => {
   const SB = 'https://aksegkhhugqvvaidgvro.supabase.co';
   const q = new URLSearchParams(location.search);
@@ -26,6 +28,8 @@
   if (!OPS && !q.get('album')) { q.set('album', 'munchi'); history.replaceState(history.state, '', location.pathname + '?' + q + location.hash); }
   if (q.get('mock') && q.get('mock') !== '1') sessionStorage.setItem('mock_kind', q.get('mock'));
   if (q.get('why')) sessionStorage.setItem('mock_why', q.get('why'));
+  if (q.get('own')) sessionStorage.setItem('mock_own', '1');
+  if (q.get('late')) sessionStorage.setItem('mock_late', '1');
   const kind = sessionStorage.getItem('mock_kind') || 'sub-off';
   const subKind = kind.startsWith('sub') && kind !== 'sub-off';
   const tester = kind === 'tester' || subKind;
@@ -52,7 +56,7 @@
   const PRODUCTS = { munchkin: ['munchkin'], album: ['album'], bundle: ['munchkin', 'album'] };
   let st = null;
   try { st = JSON.parse(sessionStorage.getItem('mock_st') || 'null'); } catch { st = null; }
-  st ||= { me: { id: 'mabcdefghijk', nickname: '밤톨', loginId: 'bamtol_dj', kakao: false }, orders: [], owns: [], paid: {} };
+  st ||= { me: { id: 'mabcdefghijk', nickname: '밤톨', loginId: 'bamtol_dj', kakao: false }, orders: [], owns: sessionStorage.getItem('mock_own') ? ['munchi'] : [], paid: {} };
   st.ents ||= { munchkin: SUB_ENTS[kind] || now + 12 * DAY };   // 이용 기간(제품마다 끝나는 때)
   st.subs ||= firstSub();   // 자동 갱신(서버 bj_subs — 화면에 주는 칸만)
   st.keys ||= {};           // 가짜 등록 창이 준 가짜 빌링키 → {issueId, label}(이 가짜 서버 장부에만)
@@ -119,7 +123,7 @@
   const opsSeed = () => ({
     kind,
     subs: kind === 'ops-subs-0' ? [] : [
-      { id: 'sdalmuri0001', nick: '달무리', plan: 'munchkin', months: 1, amount: 3000, state: 'active', nextAt: kstDay(now) + 10 * HOUR, tries: 0, testOnly: false, cardLabel: '달빛카드 ****5678', cycle: 2, created: now - 60 * DAY },
+      { id: 'sdalmuri0001', nick: '달무리', plan: 'munchkin', months: 1, amount: 3000, state: 'active', nextAt: sessionStorage.getItem('mock_late') ? now - 2 * HOUR : kstDay(now) + 10 * HOUR, tries: 0, testOnly: false, cardLabel: '달빛카드 ****5678', cycle: 2, created: now - 60 * DAY },
       { id: 'sbamtol00002', nick: '밤톨', plan: 'bundle', months: 1, amount: 5000, state: 'failing', nextAt: retryAtOf(now), tries: 1, testOnly: false, cardLabel: '별빛카드 ****4321', cycle: 1, created: now - 27 * DAY, lastError: 'card' },
       { id: 'smunchi00003', nick: '먼치', plan: 'album', months: 1, amount: 3000, state: 'active', nextAt: kstDay(now) + 9 * DAY + 10 * HOUR, tries: 0, testOnly: true, cardLabel: '달빛카드 ****5678', cycle: 1, created: now - 20 * 60000 },
       { id: 'schoco000004', nick: '초코칩', plan: 'bundle', months: 12, amount: 50000, state: 'active', nextAt: kstDay(now) + 200 * DAY + 10 * HOUR, tries: 0, testOnly: false, cardLabel: '구름카드 ****1357', cycle: 0, created: now - 5 * HOUR }],
@@ -201,6 +205,7 @@
         case 'sub-start': {
           if (!subCard.canPay) return reply({ ok: false, error: CARD_CLOSED }, 403);
           if (b.agree !== true) return reply({ ok: false, error: '자동 갱신 안내를 읽고 동의해 주세요.' }, 400);
+          if (typeof b.agreeVer !== 'string' || !b.agreeVer) return reply({ ok: false, error: '화면을 새로 고친 뒤 다시 해 주세요.' }, 409);
           if (b.agreeVer !== 'sub-1') return reply({ ok: false, error: '안내 글이 바뀌었어요. 다시 읽고 켜 주세요.' }, 409);
           const r = subPick(b);
           if (r.error) return reply({ ok: false, error: r.error }, 400);
@@ -264,6 +269,8 @@
           const s = st.subs.find((x) => x.id === b.id);
           if (!s) return reply({ ok: false, error: SUB_NOT_FOUND }, 404);
           if (sessionStorage.getItem('mock_busy') === '1') return reply({ ok: false, error: SUB_BUSY }, 409);
+          // 카드 등록 전(카드 이름 없음) ready 는 그 구독의 기다리는 첫 신청도 정리(서버 고침 7)
+          if (s.state === 'ready' && !s.cardLabel) for (const o of st.orders) if (o.sub === s.id && o.state === 'pending') { o.state = 'canceled'; o.done = Date.now(); }
           if (['ready', 'active', 'failing'].includes(s.state)) Object.assign(s, { state: 'canceled', canceled: Date.now(), nextAt: null });
           save(); return reply({ ok: true, sub: subOut(s) });
         }
@@ -277,7 +284,8 @@
         case 'ops-subs': {   // 켜진 것(active·failing) next_at 오름차순 · today·tomorrow = 한국 날짜
           const on = ops.subs.filter((s) => s.state === 'active' || s.state === 'failing').sort((x, y) => (x.nextAt ?? Infinity) - (y.nextAt ?? Infinity));
           const today = kstDay(Date.now()), days = on.filter((s) => s.nextAt != null).map((s) => kstDay(s.nextAt));
-          return reply({ ok: true, counts: { on: on.length, failing: on.filter((s) => s.state === 'failing').length, today: days.filter((d) => d === today).length, tomorrow: days.filter((d) => d === today + DAY).length },
+          const late = on.filter((s) => s.nextAt != null && s.nextAt < Date.now() - 15 * 60000).length;   // 서버 counts.late(결제 차례가 15분 넘게 지남)
+          return reply({ ok: true, counts: { on: on.length, failing: on.filter((s) => s.state === 'failing').length, today: days.filter((d) => d === today).length, tomorrow: days.filter((d) => d === today + DAY).length, late },
             subs: on.map((s) => ({ id: s.id, nick: s.nick, plan: s.plan, months: s.months, charge: subOut(s).charge, state: s.state, nextAt: s.nextAt ?? null, tries: s.tries || 0, testOnly: s.testOnly === true, cardLabel: s.cardLabel || '', cycle: s.cycle || 0 })) });
         }
         case 'ops-sub-cancel': {

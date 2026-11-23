@@ -79,7 +79,8 @@ export const payment = (o, over = {}) => ({
   orderName: '시험', amount: { total: o.amount, taxFree: 0, vat: 0, supply: o.amount, discount: 0, paid: o.amount, cancelled: 0, cancelledTaxFree: 0 },
   currency: 'KRW', paidAt: '2026-12-05T03:00:00Z', ...over
 });
-// 포트원 V2 GET /billing-keys/{billingKey} 답(발급된 빌링키). 기본은 정기결제 LIVE 채널 · issueId 없음(사전 점검 S1 — 필요하면 over 로) · 결제하는 분 PAYER.
+// 포트원 V2 GET /billing-keys/{billingKey} 답(발급된 빌링키). 기본은 정기결제 LIVE 채널 · issueId·customer.id 없음 · 결제하는 분 PAYER.
+//  sub-key 는 issueId·customer.id 가 없거나 다르면 400(전체 검토 고침 2 — 보안 I-2) — 붙일 키는 over 로 그 구독의 issueId·회원 번호를 준다(예약 작업 조회 답에는 없어도 됨).
 //  응답 customer 는 name 이 글(요청의 { full } 과 다름). 가짜 포트원에 넣기: net.keys[k.billingKey] = k
 //  번호는 부를 때마다 새 무작위 글(차례 번호가 아님 — 어느 시험을 먼저 돌려도 같은 뜻, setupBilling 앞뒤에 만든 것끼리도 겹치지 않음: Task 1 검토 Minor 6). 시험은 k.billingKey 를 쓴다.
 const freshId = () => crypto.randomBytes(6).toString('hex');
@@ -106,21 +107,21 @@ export const COLUMNS = {
   bj_subs: ['id', 'member', 'plan', 'months', 'amount', 'album', 'state', 'billing_key', 'key_hash', 'key_gone', 'issue_id', 'card_label', 'customer', 'channel', 'test_only',
     'cycle', 'next_at', 'tries', 'lock_at', 'notice_at', 'last_error', 'agreed_at', 'agreed_ver', 'created', 'canceled'],
   bj_orders: ['id', 'member', 'nick', 'plan', 'months', 'amount', 'payer', 'album', 'state', 'created', 'sent', 'done', 'note', 'until_to', 'want_host', 'want_label', 'want_name',
-    'pay', 'pay_id', 'pay_at', 'pay_channel', 'test_only', 'sub', 'sub_cycle']
+    'pay', 'pay_id', 'pay_at', 'pay_channel', 'test_only', 'sub', 'sub_cycle', 'granted']
 };
 // 넣을 때 빠진 칸의 값(SQL default · 비면 null). 기본값 없는 not null 칸(id·plan·months·amount·created·payer)은 꼭 넣어야 한다.
 export const DEFAULTS = {
   bj_subs: { member: null, album: null, state: 'ready', billing_key: null, key_hash: null, key_gone: true, issue_id: null, card_label: '', customer: null, channel: null, test_only: false,
     cycle: 0, next_at: null, tries: 0, lock_at: null, notice_at: null, last_error: '', agreed_at: null, agreed_ver: '', canceled: null },
-  // 마이그레이션 bakje_card_pay · bakje_subs 뒤의 bj_orders
+  // 마이그레이션 bakje_card_pay · bakje_subs 뒤의 bj_orders(granted — 전체 검토 고침 5)
   bj_orders: { member: null, nick: '', album: null, state: 'pending', sent: null, done: null, note: '', until_to: null, want_host: null, want_label: null, want_name: null,
-    pay: 'bank', pay_id: null, pay_at: null, pay_channel: null, test_only: false, sub: null, sub_cycle: null }
+    pay: 'bank', pay_id: null, pay_at: null, pay_channel: null, test_only: false, sub: null, sub_cycle: null, granted: null }
 };
 // 정수 칸(int = 32비트 · bigint) — 진짜 DB 처럼: 소수·글자·참거짓 → 22P02 · 숫자 글('12') → 수 · int 범위 밖 → 22003 · NaN·Infinity → null(supabase-js 가 JSON 으로 보냄)
 //  (Task 1 검토 Minor 1). SQL 과 같은지는 tests/bakje-subs-sql.test.mjs 가 본다.
 export const INT_COLS = {
   bj_subs: { months: 'int', amount: 'int', cycle: 'int', next_at: 'bigint', tries: 'int', lock_at: 'bigint', notice_at: 'bigint', agreed_at: 'bigint', created: 'bigint', canceled: 'bigint' },
-  bj_orders: { months: 'int', amount: 'int', created: 'bigint', sent: 'bigint', done: 'bigint', until_to: 'bigint', pay_at: 'bigint', sub_cycle: 'int' }
+  bj_orders: { months: 'int', amount: 'int', created: 'bigint', sent: 'bigint', done: 'bigint', until_to: 'bigint', pay_at: 'bigint', sub_cycle: 'int', granted: 'bigint' }
 };
 export const NOT_NULL = {
   bj_subs: ['id', 'plan', 'months', 'amount', 'state', 'key_gone', 'card_label', 'test_only', 'cycle', 'tries', 'last_error', 'agreed_ver', 'created'],

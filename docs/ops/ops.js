@@ -227,7 +227,8 @@ function subsView() {
   if (!d) return null;   // 아직 불러오지 않음
   if (d.error) return h('h2', { class: 'sub-sum error', text: `🔁 자동 갱신을 불러오지 못했어요 · ${d.error}` });
   const c = d.counts || {};
-  const sum = h('h2', { class: 'sub-sum', text: `🔁 자동 갱신 ${c.on || 0}명 · 실패 중 ${c.failing || 0} · 오늘 결제 예정 ${c.today || 0}` });
+  // 결제 늦음(서버 counts.late — 결제 차례가 15분 넘게 지났는데 아직 켜짐·실패 중: 예약 작업이 멈췄거나 밀림 · 전체 검토 고침 6) — 있을 때만 붙임
+  const sum = h('h2', { class: 'sub-sum', text: `🔁 자동 갱신 ${c.on || 0}명 · 실패 중 ${c.failing || 0} · 오늘 결제 예정 ${c.today || 0}${c.late > 0 ? ` · ⚠️ 결제 늦음 ${c.late}` : ''}` });
   if (!d.subs?.length) return sum;
   return [sum, h('div', { class: 'group' }, d.subs.map(subRow))];
 }

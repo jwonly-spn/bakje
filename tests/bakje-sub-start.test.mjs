@@ -232,7 +232,8 @@ test('sub-start 거절: subOn off·테스트 모드 보통 회원 403 · agree �
   await bad(400, '자동 갱신 안내를 읽고 동의해 주세요.', { ...base, agreeVer: 'sub-1' });
   await bad(400, '자동 갱신 안내를 읽고 동의해 주세요.', { ...base, agree: 'true', agreeVer: 'sub-1' });
   await bad(409, '안내 글이 바뀌었어요. 다시 읽고 켜 주세요.', { ...base, agree: true, agreeVer: 'old' });
-  await bad(409, '안내 글이 바뀌었어요. 다시 읽고 켜 주세요.', { ...base, agree: true });
+  await bad(409, '화면을 새로 고친 뒤 다시 해 주세요.', { ...base, agree: true });   // 판이 없음(옛 화면 — 전체 검토 고침 8)
+  await bad(409, '화면을 새로 고친 뒤 다시 해 주세요.', { ...base, agree: true, agreeVer: '' });
   await bad(400, null, { ...AGREE, ...base, plan: 'add-album' });
   await bad(400, null, { ...AGREE, ...base, months: 3 });
   await bad(400, null, { ...AGREE, ...base, start: 'later' });
@@ -340,9 +341,10 @@ test('처음 켜기 성공(시험 1·2): 빌링키 조회 → 잠가 저장 → 
   assert.equal(subOf(y, yr.r.sub.id).next_at, K('2027-12-24T10:00'));
 });
 
-test('TEST 채널·test_only(시험 3): 키 채널 TEST → 신청 test·이용권 없음·구독 active·next_at 1/28 / 테스트 모드에서 켠 구독 + LIVE 결제 → test·이용권 없음·환불 알림', async () => {
-  const s = setup({ now: NOW, card: SUB_LIVE, albums: [ALBUM], owners: [OWN] });
-  const { r, res } = await turnOn(s, 'mDj', { plan: 'bundle', months: 1 }, { key: { channels: [{ ...BILL_TEST_CHANNEL }] } });
+test('TEST 채널·test_only(시험 3): 테스트 모드에서 켠 구독(test_only) + TEST 키 → 신청 test·이용권 없음·구독 active·next_at 1/28 · 🧪 알림 / 채널이 구독과 어긋난 키(테스트 구독 + LIVE · 진짜 구독 + TEST)는 붙이지 않음(전체 검토 고침 1 — P3 꼴)', async () => {
+  const s = setup({ now: NOW, card: SUB_CARD, albums: [{ ...ALBUM }], owners: [{ ...OWN, member: 'mKg' }] });
+  const { r, res } = await turnOn(s, 'mKg', { plan: 'bundle', months: 1 }, { key: { channels: [{ ...BILL_TEST_CHANNEL }] } });
+  assert.equal(r.sub.testOnly, true);
   const out = ok(res);
   assert.equal(out.state, 'test');
   assert.equal(out.order.state, 'test');
@@ -356,20 +358,23 @@ test('TEST 채널·test_only(시험 3): 키 채널 TEST → 신청 test·이용�
   const h = s.net.hooks.filter((t) => t.startsWith('🔁 자동 결제 5,000원'));
   assert.equal(h.length, 1);
   assert.ok(h[0].includes('🧪'));
-  // 테스트 모드(mode test)에서 켠 구독은 test_only — LIVE 결제가 와도 이용권 없음 + 운영자 환불 알림
+  // 어긋남 ①: 테스트 모드에서 켠 구독(test_only) + LIVE 키 → 결제 없이 정리(실제 돈이 나갈 길을 처음부터 막음)
   const t = setup({ now: NOW, card: SUB_CARD });
   const tr = await turnOn(t, 'mKg', { plan: 'munchkin', months: 1 });
   assert.equal(tr.r.sub.testOnly, true);
-  assert.equal(t.T.bj_orders[0].test_only, true);
   const tout = ok(tr.res);
-  assert.equal(tout.state, 'test');
-  assert.equal(tout.message, '테스트 결제 신청이라 이용권은 생기지 않아요. 실제로 나간 돈은 돌려 드려요.');
+  assert.equal(tout.state, 'failed');
+  assert.equal(tout.message, '결제 설정이 바뀌는 중이에요. 잠시 뒤 다시 켜 주세요.');
+  assert.equal(posts(t).length, 0);
+  assert.equal(subOf(t, tr.r.sub.id).state, 'canceled');
   assert.equal(t.T.bj_entitlements.length, 0);
-  assert.equal(subOf(t, tr.r.sub.id).state, 'active');
-  assert.equal(subOf(t, tr.r.sub.id).next_at, K('2027-01-28T10:00'));
-  const th = t.net.hooks.filter((x) => x.includes('환불 필요'));
-  assert.equal(th.length, 1);
-  assert.equal(th[0].split('\n')[0], '🔁 자동 결제 3,000원');
+  assert.equal(t.net.hooks.filter((x) => x.includes('환불 필요')).length, 0);
+  // 어긋남 ②: 진짜 구독 + TEST 키 → 결제 없이 정리(기간이 안 늘고 회차만 넘어가는 일을 막음)
+  const u = setup({ now: NOW, card: SUB_LIVE });
+  const ur = await turnOn(u, 'mDj', { plan: 'munchkin', months: 1 }, { key: { channels: [{ ...BILL_TEST_CHANNEL }] } });
+  assert.equal(ok(ur.res).state, 'failed');
+  assert.equal(posts(u).length, 0);
+  assert.equal(subOf(u, ur.r.sub.id).state, 'canceled');
 });
 
 test('빌링키 거절(시험 11): 조회 404·DELETED·다른 상점·다른 채널·채널 없음·다른 issueId·다른 회원 번호·모양 틀림 → 400 · 구독 ready 그대로(잠금 풂) · DELETE·결제 0번', async () => {
@@ -421,7 +426,7 @@ test('빌링키 거절(시험 11): 조회 404·DELETED·다른 상점·다른 �
   assert.equal(subOf(s, r.sub.id).key_gone, true);
 });
 
-test('같은 빌링키가 다른 회원의 켜진 구독에(S1): issueId·회원 번호 없는 키 → 409(지우지 않음) · 있는 키(남의 것) → 400', async () => {
+test('같은 빌링키가 다른 회원의 켜진 구독에(S1): issueId·회원 번호 없는 키 → 400(전체 검토 고침 2 — 전에는 409) · 있는 키(남의 것) → 400 · 포트원 답이 내 것이라 해도 DB 가 쥔 키면 409(bj_subs_key) — 모두 지우지 않음', async () => {
   const k = billingKey();   // issueId·customer.id 없음(도우미 기본)
   const k2 = billingKey({ issueId: 'mk-iother000000', customer: { id: 'mEtc', name: PAYER.name, phoneNumber: PAYER.phone, email: PAYER.email } });
   const s = setup({ now: NOW, card: SUB_LIVE, subs: [
@@ -430,11 +435,17 @@ test('같은 빌링키가 다른 회원의 켜진 구독에(S1): issueId·회원
   s.net.keys[k2.billingKey] = k2;
   const r = ok(await start(s, 'mDj', { plan: 'munchkin', months: 1 }));
   const res = await s.call('mDj', 'sub-key', { id: r.sub.id, billingKey: k.billingKey });
-  assert.equal(res.status, 409);
-  assert.equal(res.body.error, USED);
+  assert.equal(res.status, 400);
+  assert.equal(res.body.error, KEY_BAD);
   const two = await s.call('mDj', 'sub-key', { id: r.sub.id, billingKey: k2.billingKey });
   assert.equal(two.status, 400);
   assert.equal(two.body.error, KEY_BAD);
+  // 포트원 답은 이 구독·이 회원 것인데 그 키를 다른 구독이 쥐고 있음(겹 하나 더 — 유일 색인 bj_subs_key) → 409
+  const k3 = keyFor(s, r.issue, 'mDj');
+  subOf(s, 'sother000001').key_hash = sha(k3.billingKey);
+  const three = await s.call('mDj', 'sub-key', { id: r.sub.id, billingKey: k3.billingKey });
+  assert.equal(three.status, 409);
+  assert.equal(three.body.error, USED);
   assert.equal(deletes(s).length, 0);
   assert.equal(posts(s).length, 0);
   const mine = subOf(s, r.sub.id);
@@ -444,16 +455,21 @@ test('같은 빌링키가 다른 회원의 켜진 구독에(S1): issueId·회원
   assert.equal(mine.lock_at, null);
   assert.equal(subOf(s, 'sother000001').state, 'active');
   assert.equal(subOf(s, 'sother000001').key_gone, false);
-  // 그 키를 내 끝난 구독에 보내도 남의 켜진 구독이 쓰는 키는 지우지 않음(409 만)
+  // 그 키를 내 끝난 구독에 보내도 남의 켜진 구독이 쓰는 키는 지우지 않음(409 만) — 포트원 답은 내 끝난 구독 것
   const t = setup({ now: NOW, card: SUB_LIVE, subs: [
-    subSeed('sother000001', 'mEtc', 'active', { billing_key: 'v1.made-up-sealed-0001', key_hash: sha(k.billingKey), key_gone: false, cycle: 1, next_at: K('2027-01-28T10:00') }),
+    subSeed('sother000001', 'mEtc', 'active', { billing_key: 'v1.made-up-sealed-0001', key_hash: 'made-up-hash-later', key_gone: false, cycle: 1, next_at: K('2027-01-28T10:00') }),
     subSeed('sended000001', 'mDj', 'canceled', { canceled: NOW - 1000 })] });
-  t.net.keys[k.billingKey] = k;
-  const late = await t.call('mDj', 'sub-key', { id: 'sended000001', billingKey: k.billingKey });
+  const k4 = keyFor(t, { issueId: subOf(t, 'sended000001').issue_id }, 'mDj');
+  subOf(t, 'sother000001').key_hash = sha(k4.billingKey);
+  const late = await t.call('mDj', 'sub-key', { id: 'sended000001', billingKey: k4.billingKey });
   assert.equal(late.status, 409);
   assert.equal(late.body.error, ENDED);
   assert.equal(deletes(t).length, 0);
-  assert.equal(t.net.keys[k.billingKey].status, 'ISSUED');
+  assert.equal(t.net.keys[k4.billingKey].status, 'ISSUED');
+  // 없는 두 칸의 키를 끝난 구독에 보내면 400(지우지 않음)
+  t.net.keys[k.billingKey] = k;
+  assert.equal((await t.call('mDj', 'sub-key', { id: 'sended000001', billingKey: k.billingKey })).status, 400);
+  assert.equal(deletes(t).length, 0);
 });
 
 test('첫 결제 거절(P3): 결제 FAILED → 구독 canceled·last_error card · DELETE /billing-keys 한 번 · 신청 canceled NONE·note · 이용권 없음 / 지우기가 실패하면 key_gone false(정리 ④ 가 다시)', async () => {
@@ -707,17 +723,18 @@ test('휴대폰 돌아옴(RF1): customer 없이 와도 조회 답 customer 로 �
   const a = await turnOn(s, 'mDj', { plan: 'munchkin', months: 1 }, { customer: given });
   assert.equal(ok(a.res).state, 'active');
   assert.deepEqual(posts(s)[0].body.customer, { id: 'mDj', name: { full: PAYER.name }, phoneNumber: PAYER.phone, email: PAYER.email });
-  // 조회 답에 customer 가 없거나 모자람 → 화면 값(한 줄로 다듬음)
-  for (const cust of [undefined, { name: PAYER.name, phoneNumber: PAYER.phone }]) {
+  // 조회 답의 customer 에 회원 번호만 있거나(이름·휴대폰·이메일 없음) 모자람 → 화면 값(한 줄로 다듬음)
+  //  (issueId·customer.id 는 늘 있어야 붙음 — 전체 검토 고침 2)
+  for (const cust of [{ id: 'mDj' }, { id: 'mDj', name: PAYER.name, phoneNumber: PAYER.phone }]) {
     const t = setup({ now: NOW, card: SUB_LIVE });
-    const b = await turnOn(t, 'mDj', { plan: 'munchkin', months: 1 }, { key: { customer: cust, issueId: undefined }, customer: given });
+    const b = await turnOn(t, 'mDj', { plan: 'munchkin', months: 1 }, { key: { customer: cust }, customer: given });
     assert.equal(ok(b.res).state, 'active', JSON.stringify(cust));
     assert.deepEqual(posts(t)[0].body.customer, { id: 'mDj', name: { full: '다른결제자' }, phoneNumber: '01099998888', email: 'other-payer@example.com' });
     assert.equal(subOf(t, b.r.sub.id).customer, null, '저장 안 함');
   }
-  // 둘 다 없음 → 결제하지 않고 P3 와 같이(last_error customer)
+  // 둘 다 없음(조회 답에는 회원 번호뿐 · 화면 값 없음) → 결제하지 않고 P3 와 같이(last_error customer)
   const u = setup({ now: NOW, card: SUB_LIVE });
-  const c = await turnOn(u, 'mDj', { plan: 'munchkin', months: 1 }, { key: { customer: undefined } });
+  const c = await turnOn(u, 'mDj', { plan: 'munchkin', months: 1 }, { key: { customer: { id: 'mDj' } } });
   const co = ok(c.res);
   assert.equal(co.state, 'failed');
   assert.equal(co.message, P3);
@@ -885,7 +902,7 @@ test('sub-key 잠금: 처리 중(15분 안 잠금)이면 409 · 동시에 두 �
     assert.equal(posts(t).length, st === 'failing' ? 1 : 0, st);
     assert.equal(subOf(t, 'son000000001').key_hash, sha(tk.billingKey));
     assert.equal(subOf(t, 'son000000001').lock_at, null);
-    assert.ok(t.logs.some((l) => l.includes('자동 갱신: 옛 카드 등록 지우기 503')), st);
+    assert.ok(t.logs.some((l) => l.includes('자동 갱신: 옛 카드 등록 지우기 son000000001 503')), st + ' — 구독 번호와 함께(전체 검토 고침 4)');
   }
   // 1시간 10번(bjsk:)
   s.db.hits.set('bjsk:mDj', 10);
@@ -1057,11 +1074,17 @@ test('기록 남김: logs 에 billing-key fields 한 줄(값 없이 true/false �
   const f = JSON.parse(lines[0].slice('billing-key fields'.length).trim());
   assert.deepEqual(f, { issueId: true, customerId: true, name: true, phone: true, email: true, cardNumber: true });
   const t = setup({ now: NOW, card: SUB_LIVE });
-  await turnOn(t, 'mDj', { plan: 'munchkin', months: 1 }, { key: { issueId: undefined, customer: undefined, methods: [{ type: 'BillingKeyPaymentMethodCard', card: { name: '먼치카드' } }] },
+  await turnOn(t, 'mDj', { plan: 'munchkin', months: 1 }, { key: { customer: { id: 'mDj' }, methods: [{ type: 'BillingKeyPaymentMethodCard', card: { name: '먼치카드' } }] },
     customer: { fullName: '다른결제자', phoneNumber: '01099998888', email: 'other-payer@example.com' } });
   const g = JSON.parse(t.logs.find((l) => l.startsWith('billing-key fields')).slice('billing-key fields'.length).trim());
-  assert.deepEqual(g, { issueId: false, customerId: false, name: false, phone: false, email: false, cardNumber: false });
+  assert.deepEqual(g, { issueId: true, customerId: true, name: false, phone: false, email: false, cardNumber: false });
   assert.equal(subOf(t, t.T.bj_subs[0].id).card_label, '먼치카드', '번호가 없으면 이름만');
+  // 두 칸(issueId·customer.id)이 없는 답도 기록은 남김(거절 전에) — 400(전체 검토 고침 2)
+  const u = setup({ now: NOW, card: SUB_LIVE });
+  const none = await turnOn(u, 'mDj', { plan: 'munchkin', months: 1 }, { key: { issueId: undefined, customer: undefined, methods: [] } });
+  assert.equal(none.res.status, 400);
+  const h = JSON.parse(u.logs.find((l) => l.startsWith('billing-key fields')).slice('billing-key fields'.length).trim());
+  assert.deepEqual(h, { issueId: false, customerId: false, name: false, phone: false, email: false, cardNumber: false });
 });
 
 test('비밀 안 샘(시험 15): 성공·거절·끊김·늦은 키·화면이 보낸 결제하는 분 — 답·알림·기록 어디에도 빌링키·이름·휴대폰·이메일 없음 · 답에 비밀 칸 이름 없음', async () => {
@@ -1071,7 +1094,7 @@ test('비밀 안 샘(시험 15): 성공·거절·끊김·늦은 키·화면이 �
   ok(a.res);
   words.push(a.k.billingKey);
   s.net.chargeWith(() => 'FAILED');
-  const b = await turnOn(s, 'mEtc', { plan: 'munchkin', months: 1 }, { key: { customer: undefined, issueId: undefined }, customer: { fullName: '다른결제자', phoneNumber: '01099998888', email: 'other-payer@example.com' } });
+  const b = await turnOn(s, 'mEtc', { plan: 'munchkin', months: 1 }, { key: { customer: { id: 'mEtc' } }, customer: { fullName: '다른결제자', phoneNumber: '01099998888', email: 'other-payer@example.com' } });
   assert.equal(ok(b.res).state, 'failed');
   words.push(b.k.billingKey);
   s.net.chargeWith(() => { s.net.setDown(true); return 'LOST_NONE'; });

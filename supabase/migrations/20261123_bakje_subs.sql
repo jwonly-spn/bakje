@@ -6,6 +6,7 @@
 --   billing_key·customer 는 앱(함수) 쪽 AES-GCM 으로 잠근 값(열쇠 = 함수 비밀 값 SUB_DATA_KEY) — 답·기록·알림·오류 글에 내지 않고, Claude 가 SELECT 하지 않는 칸.
 --   key_hash = sha256(빌링키): 같은 빌링키를 두 구독에 못 붙임(bj_subs_key — 포트원에서 지운 것 key_gone 은 빠짐). 다음 결제 차례 찾기는 bj_subs_due(next_at).
 --  bj_orders sub·sub_cycle: 자동 갱신 회차 신청(그 구독 · 몇 번째 회차). bj_orders_sub_once = 한 회차에 paid·test 한 번만(두 번째 성공이 와도 기간은 한 번).
+--  bj_orders granted: 카드 결제(paid)로 이용 기간을 늘린 때 — 비어 있으면 예약 작업(renew-run)이 15분 뒤 다시 늘린다(paid 와 늘리기 사이에 끊긴 것 — DB 검토 I1).
 --  bj_settings "card": subOn(자동 갱신 단추 누구에게 off|testers|all)·billChannelKey(정기결제 채널 키 — 비밀 아님)를 없을 때만 더한다(지금 값은 그대로).
 create table if not exists bj_subs (
   id text primary key,                                   -- 's' + 11자
@@ -36,6 +37,9 @@ revoke all on bj_subs from anon, authenticated;
 grant all on bj_subs to service_role;
 alter table bj_orders add column if not exists sub text references bj_subs(id) on delete set null;
 alter table bj_orders add column if not exists sub_cycle int;
+alter table bj_orders add column if not exists granted bigint;           -- 카드 결제로 이용 기간을 늘린 때(끊기면 예약 작업이 15분 뒤 다시 늘림 — 전체 검토 고침 5)
 create unique index if not exists bj_orders_sub_once on bj_orders(sub, sub_cycle) where sub is not null and state in ('paid', 'test');
+-- 이 칸이 생기기 전에 끝난 카드 결제(v6)는 늘린 것으로 본다(예약 작업이 다시 늘리지 않게)
+update bj_orders set granted = done where state = 'paid' and pay = 'card' and granted is null;
 -- 카드 설정에 정기결제 채널 키(비밀 아님)와 자동 갱신 단추 누구에게
 update bj_settings set value = value || '{"subOn":"off","billChannelKey":""}'::jsonb where key = 'card' and not (value ? 'subOn');

@@ -1005,7 +1005,32 @@ function render() {
       h('summary', { text: '사업자 정보' }),
       h('p', { text: '뉴비랩 (NEWVIE Lab) · 대표 이지원 · 사업자등록번호 748-15-02934 · 통신판매업 신고번호 제2026-대구수성구-1478호' }),
       h('p', { text: '대구광역시 수성구 동대구로 336 · 전화번호 0505-008-0032 · likegorogoro@naver.com' })));
-  app.replaceChildren(topbar, h('main', { class: 'wrap' }, profile, highlights, pickSlot(), tabs, body), footer);
+  app.replaceChildren(topbar, h('main', { class: 'wrap' }, renewTopSlot(), profile, highlights, pickSlot(), tabs, body), footer);
+}
+
+// ---------- 결제 7일 전 띠(앨범 맨 위 — 전체 검토 고침 9) ----------
+// 약관 3장 "자동 결제 7일 전에 사이트… 알림 띠로" — 내 정보 › 이용권 창을 열지 않아도 보이게, 로그인한 이 앨범의 주인(acctOwner)에게만.
+//  글·조건은 이용권 창 띠(renewSoonBand)와 같음 = 먼치킨.com 띠와 같음(켜짐 · 다음 결제가 7일 안) · 모양도 같은 .notice(새 모양 없음 — 자리 띄우기만 .renew-top).
+//  이용권 정보는 이 페이지에서 로그인마다 한 번만 묻는다(계정이 바뀌면 다시) · 이용권 창을 그리면(paintPlan) 그 값으로 다시 그림.
+const RENEW_TOP = { el: null, who: '', busy: false };
+function renewTopSlot() {
+  RENEW_TOP.el ||= h('div', { class: 'renew-top', hidden: true });
+  paintRenewTop();
+  return RENEW_TOP.el;
+}
+function paintRenewTop() {
+  const el = RENEW_TOP.el;
+  if (!el) return;
+  const band = acctOwner() && RENEW_TOP.who === S.session && BILL.info ? renewSoonBand(BILL.info) : null;
+  el.hidden = !band;
+  el.replaceChildren(...(band ? [band] : []));
+  if (!acctOwner() || RENEW_TOP.who === S.session || RENEW_TOP.busy) return;
+  const who = S.session;
+  RENEW_TOP.busy = true;
+  billCall('info')
+    .then((info) => { if (S.session === who) { BILL.info = info; BILL.at = Date.now(); } })
+    .catch(() => { /* 못 받으면 띠 없이 — 이용권 창은 따로 다시 묻는다 */ })
+    .finally(() => { RENEW_TOP.busy = false; RENEW_TOP.who = who; paintRenewTop(); });
 }
 
 // ---------- 주인 기기 등록 ----------
@@ -1601,6 +1626,9 @@ let PLAN_NOTE = null;   // 카드 결제 결과·멈춘 까닭 {text, bad, sub?}
 //  휴대폰 돌아옴의 billingKey 는 주소에서 떼어 메모리에서 한 번 쓰고 버린다(localStorage·sessionStorage·console 에 두지 않음).
 //  켜는 곳·끄는 곳은 같은 화면(내 정보 › 이용권의 "자동 갱신" 칸)·확인 한 번. 카드 등록 창은 이 창(<dialog>)을 닫은 뒤 연다(모달 위에서는 KG 창이 눌리지 않음).
 const SUB_PLANS = ['munchkin', 'album', 'bundle'];   // 자동 갱신 이용권(더하기 add-* 는 빼기) × 1개월·1년
+// 동의 글 판(전체 검토 고침 8): 이 화면이 보여 주는 동의 글(subConsent) 판 — 서버 bakje-billing SUB_AGREE_VER 와 같은 글자. 동의 글을 고치면 같이 올린다
+//  (서버 판과 다르면 sub-start 가 409 — 이 화면이 본 글을 기록하게, info 값을 되돌려 보내지 않음)
+const SUB_AGREE_VER = 'sub-1';
 const DAY = 86400000;
 const SUB_SOON = 7 * DAY;                            // 결제 7일 전 알림(설계안 — 그 안이면 "곧"·띠)
 const SUB_STOP = '카드 등록을 마치지 못했어요. 다시 해 주세요.';
@@ -1633,7 +1661,10 @@ function loadPortOne() {
   return portoneJob;
 }
 // 결제하는 분 칸(KG 결제창에 꼭 필요한 이름·휴대폰·이메일). key 는 같은 창에 여러 벌 있을 때 칸 이름을 나누는 글자.
-function payerBox(key, st) {
+//  sub = 자동 갱신 길(켜기 창·카드 바꾸기 창 — 결제 칸은 체크를 켤 때 hint(true)): 그 길에서는 sub-key 로 먼치킨 서버를 거쳐 가서 안내 글이 다르다(전체 검토 고침 11 ①)
+const PAYER_NOTE = '카드 결제창에 넘기는 정보예요. 결제 회사로만 보내고 먼치킨은 저장하지 않아요.';
+const PAYER_NOTE_SUB = '카드 결제창에 넘기는 정보예요. 먼치킨 서버가 결제 회사로 넘기기만 하고 저장하지 않아요.';
+function payerBox(key, st, sub = false) {
   const id = (k) => `pay-${key}-${k}`;
   const mk = (k, props) => {
     const el = h('input', { class: 'input', id: id(k), value: PAYER[k], 'aria-required': 'true', dataset: { payer: k }, ...props });
@@ -1647,10 +1678,14 @@ function payerBox(key, st) {
   const phone = mk('phone', { type: 'tel', autocomplete: 'tel', inputmode: 'tel' });
   const email = mk('email', { type: 'email', autocomplete: 'email', inputmode: 'email', autocapitalize: 'none', spellcheck: 'false' });
   st.id = id('status');
+  const note = h('p', { class: 'field-hint', id: id('note'), lines: sub ? PAYER_NOTE_SUB : PAYER_NOTE });
   const el = h('fieldset', { class: 'payer', 'aria-describedby': id('note') },
     h('legend', { text: '결제하는 분' }),
-    h('p', { class: 'field-hint', id: id('note'), lines: '카드 결제창에 넘기는 정보예요. 결제 회사로만 보내고 먼치킨은 저장하지 않아요.' }),
+    note,
     field(id('name'), '이름', name), field(id('phone'), '휴대폰 번호', phone), field(id('email'), '이메일', email));
+  // 안내 글 바꾸기(결제 칸의 자동 갱신 체크를 켜고 끌 때) — 같은 글이면 그대로
+  let now = sub;
+  const hint = (on) => { if (on === now) return; now = on; note.replaceChildren(linesOf(on ? PAYER_NOTE_SUB : PAYER_NOTE)); };
   const read = () => {
     const bad = (box, message) => { box.setAttribute('aria-invalid', 'true'); box.setAttribute('aria-describedby', st.id); say(st, message, true); box.focus(); return null; };
     const fullName = name.value.trim(), phoneNumber = phone.value.replace(/[\s-]/g, ''), mail = email.value.trim();
@@ -1661,7 +1696,7 @@ function payerBox(key, st) {
     if (!email.checkValidity()) return bad(email, '이메일 주소를 다시 봐 주세요.');
     return { fullName, phoneNumber, email: mail };
   };
-  return { el, read };
+  return { el, read, hint };
 }
 // 휴대폰 결제에서 돌아올 곳: 지금 이 앨범 주소(서버가 허용 목록으로 다시 확인 — 아니면 먼치킨.com/album)
 const payReturnUrl = () => location.origin + location.pathname + location.search;
@@ -1751,7 +1786,7 @@ const subQuoteView = (q, months) => (q?.amount ? subConsent(q, months) : q?.erro
 // 결제 칸의 자동 갱신(설계안 8-1 — 결제하는 분 칸 아래): 자동 갱신 이용권(SUB_PLANS × 1·12개월)이고 단추가 열렸고(subCanPay) 켜진 것이 없을 때만 체크 상자.
 //  기본 꺼짐 · 켜면 sub-quote 를 불러 바로 아래에 동의 글을 펼치고 aria-describedby 로 잇는다 · 단추 글 "○○원 결제하고 자동 갱신 켜기"(동의 글을 받기 전엔 단추를 끔).
 //  이미 켜져 있으면 체크 상자 대신 안내 한 줄. 켜기 전에는 동의 글도 sub-start 도 없다.
-function subChoice(key, body, info, payBtn, amount, disabled) {
+function subChoice(key, body, info, payBtn, amount, disabled, payer) {
   if (!SUB_PLANS.includes(body.plan) || ![1, 12].includes(body.months)) return null;
   if (subNow(info)) return { el: h('p', { class: 'field-hint', lines: '자동 갱신이 켜져 있어요. 내 정보 › 이용권에서 바꿀 수 있어요.' }), on: () => false };
   if (!subCanPay(info)) return null;
@@ -1767,6 +1802,7 @@ function subChoice(key, body, info, payBtn, amount, disabled) {
     if (SUB.on) box.setAttribute('aria-describedby', tid); else box.removeAttribute('aria-describedby');
     payBtn.textContent = SUB.on ? `${wonText(q?.amount || amount)} 결제하고 자동 갱신 켜기` : '카드로 결제';
     if (!payBtn.dataset.busy) payBtn.disabled = disabled || (SUB.on && !q?.amount);
+    payer?.hint(SUB.on);   // 결제하는 분 안내 글 — 자동 갱신 길이면 "먼치킨 서버가 결제 회사로 넘기기만"
   };
   box.addEventListener('change', () => {
     SUB.on = box.checked; SUB.note = null;
@@ -1831,7 +1867,12 @@ async function subKeyFlow(sdk, id, issue, customer, from, pick) {
   closeAccount();
   toast('카드 등록 창을 여는 중이에요…');
   const res = await issueWindow(sdk, issue, customer);
-  if (res.stop) { toast(res.stop, true); subShow({ text: res.stop, bad: true, at }, from === 'pay' ? pick : undefined); return; }
+  if (res.stop) {
+    // 켜다 만 자동 갱신(카드 등록 전 ready)은 조용히 끈다 — 서버가 그 첫 신청도 정리해 새 앨범 신청·주소가 하루 동안 막히지 않게(전체 검토 고침 7).
+    //  카드 바꾸기(켜진 구독)는 끄지 않는다. 끄기가 안 돼도 글만(하루 뒤 예약 작업이 정리)
+    if (from !== 'card') await billCall('sub-cancel', { id }).catch(() => {});
+    toast(res.stop, true); subShow({ text: res.stop, bad: true, at }, from === 'pay' ? pick : undefined); return;
+  }
   openAccount('plan', { keep: true, wait: from === 'pay' ? '카드를 확인하고 결제하는 중이에요…' : '카드를 확인하는 중이에요…' });
   let k;
   try { k = await billCall('sub-key', { id, billingKey: res.billingKey, customer }); }
@@ -1846,7 +1887,7 @@ async function subWithCard(body, st, payer, pick) {
   const sdk = loadPortOne();
   sdk.catch(() => {});
   SUB.note = null;
-  const r = await billCall('sub-start', { ...body, start: 'pay', agree: true, agreeVer: BILL.info?.card?.sub?.agreeVer, returnUrl: payReturnUrl() });
+  const r = await billCall('sub-start', { ...body, start: 'pay', agree: true, agreeVer: SUB_AGREE_VER, returnUrl: payReturnUrl() });
   await subKeyFlow(sdk, r.sub.id, r.issue, customer, 'pay', pick);
 }
 // 휴대폰 카드 등록에서 돌아옴(?sub=): 주소는 맨 처음에 이미 지웠다(SUB_BACK — billingKey 는 메모리에서 한 번 쓰고 비움).
@@ -1859,7 +1900,11 @@ async function subBack(p) {
   let was = null;
   try { was = ((await billCall('info')).subs || []).find((s) => s.id === p.id) || null; } catch { /* 아래 sub-key 가 다시 본다 */ }
   if (p.code || !key) {
-    if (was?.state === 'ready') { const text = p.message ? p.message.slice(0, 100) : SUB_STOP; toast(text, true); subShow({ text, bad: true, at: 'box' }); }
+    if (was?.state === 'ready') {
+      // 휴대폰에서 등록 창을 그만둠 — 카드를 받기 전(카드 이름 없음)인 켜다 만 자동 갱신은 조용히 끈다(전체 검토 고침 7 — PC 와 같게)
+      if (!was.cardLabel) await billCall('sub-cancel', { id: p.id }).catch(() => {});
+      const text = p.message ? p.message.slice(0, 100) : SUB_STOP; toast(text, true); subShow({ text, bad: true, at: 'box' });
+    }
     else showStep('plan', { keep: true });
     return;
   }
@@ -1891,9 +1936,12 @@ function subArea(info, again) {
   if (live) {
     const off = h('button', { class: 'btn', type: 'button', text: '자동 갱신 끄기', onclick: (e) => busy(e.currentTarget, st, () => subCancel(live, again)) });
     body = [
-      live.state === 'failing' && live.nextAt ? h('p', { class: 'notice bad-notice', role: 'note', lines: `${monthDay(live.nextAt - DAY)} 자동 결제가 안 됐어요. 내일 다시 해요(남은 ${live.triesLeft}번). 카드를 바꿀 수 있어요.` }) : null,
+      // 실패 띠: 다음 시도 날짜는 서버 nextAt 그대로("내일"은 실패한 날에만 맞아서 — 전체 검토 고침 11 ②)
+      live.state === 'failing' && live.nextAt ? h('p', { class: 'notice bad-notice', role: 'note', lines: `${monthDay(live.nextAt - DAY)} 자동 결제가 안 됐어요. ${monthDay(live.nextAt)}에 다시 해요(남은 ${live.triesLeft}번). 카드를 바꿀 수 있어요.` }) : null,
       // "켜짐 · 다음 결제 ○월 ○일 · ○○원 · ○○카드 ****1234" — 상태는 초록 굵게(.ok), 카드 이름은 한 줄로(.nobr)
-      h('p', { class: 'sub-line' }, h('b', { class: 'ok', text: '켜짐' }), [live.nextAt ? `다음 결제 ${monthDay(live.nextAt)}` : '', wonText(live.charge)].filter(Boolean).map((t) => ' · ' + t).join(''),
+      //  실패 중이면 초록 "켜짐" 대신 경고 글자(.bad) "실패 중"(위 빨간 띠와 부딪히지 않게 — 고침 11 ③)
+      h('p', { class: 'sub-line' }, live.state === 'failing' ? h('b', { class: 'bad', text: '실패 중' }) : h('b', { class: 'ok', text: '켜짐' }),
+        [live.nextAt ? `다음 결제 ${monthDay(live.nextAt)}` : '', wonText(live.charge)].filter(Boolean).map((t) => ' · ' + t).join(''),
         live.cardLabel ? [' · ', h('span', { class: 'nobr', text: live.cardLabel })] : null),
       live.testOnly ? h('p', { class: 'notice pay-test', text: CARD_TEST }) : null,
       st,
@@ -1917,7 +1965,7 @@ function payArea(key, body, { info, again, disabled = false, amount = 0, pick })
   const later = `pay-${key}-later`;
   const payBtn = h('button', { class: 'btn primary block', type: 'button', text: '카드로 결제', disabled: disabled || !card.canPay, 'aria-describedby': card.canPay ? null : later,
     onclick: (e) => busy(e.currentTarget, st, () => (sub?.on() ? subWithCard(body, st, payer, pick) : payWithCard(body, st, payer, again))) });
-  const sub = card.canPay ? subChoice(key, body, info, payBtn, amount, disabled) : null;
+  const sub = card.canPay ? subChoice(key, body, info, payBtn, amount, disabled, payer) : null;
   if (sub && SUB.note?.at === 'pay') say(st, SUB.note.text, SUB.note.bad);
   return [
     card.canPay && card.mode === 'test' ? h('p', { class: 'notice pay-test', text: CARD_TEST }) : null,
@@ -1934,6 +1982,7 @@ async function paintPlan(box, pick = { plan: 'munchkin', months: 1 }) {
   catch (e) { box.replaceChildren(h('p', { class: 'status bad', text: e.message })); return; }
   if (!box.isConnected) return;
   BILL.info = info; BILL.at = Date.now();
+  RENEW_TOP.who = S.session; paintRenewTop();   // 앨범 맨 위 7일 띠도 같은 값으로(켜고 끄면 바로)
   const again = (p = pick) => paintPlan(box, p);
   const now = Date.now(), ents = info.ents || {}, owns = info.owns || [], album = owns[0];
   const card = info.card || {};
@@ -2343,7 +2392,7 @@ const STEPS = {
     const qBody = { plan, months, ...(album ? { album } : {}), start: 'key' };
     const qKey = JSON.stringify(qBody);
     const st = statusEl();
-    const payer = payerBox('r', st);
+    const payer = payerBox('r', st, true);
     const terms = h('div', { class: 'sub-terms', id: 'renew-terms', 'aria-live': 'polite' });
     const btn = h('button', { class: 'btn primary block', type: 'submit', text: '자동 갱신 켜기', disabled: true, 'aria-describedby': 'renew-terms' });
     const draw = () => { const q = SUB.q[qKey]; terms.replaceChildren(subQuoteView(q, months)); if (!btn.dataset.busy) btn.disabled = !q?.amount; };
@@ -2362,7 +2411,7 @@ const STEPS = {
         const sdk = loadPortOne();
         sdk.catch(() => {});
         SUB.note = null;
-        const r = await billCall('sub-start', { ...qBody, agree: true, agreeVer: info.card?.sub?.agreeVer, returnUrl: payReturnUrl() });
+        const r = await billCall('sub-start', { ...qBody, agree: true, agreeVer: SUB_AGREE_VER, returnUrl: payReturnUrl() });
         await subKeyFlow(sdk, r.sub.id, r.issue, customer, 'key');
       });
     } }, info.card?.mode === 'test' ? h('p', { class: 'notice pay-test', text: CARD_TEST }) : null, payer.el, h('div', { class: 'agree' }, terms), st, btn);
@@ -2386,7 +2435,7 @@ const STEPS = {
     const s = subNow(BILL.info);
     if (!s || s.id !== x.id) return { title: '카드 바꾸기', back: 'plan', body: [h('p', { class: 'acct-lead', text: '켜져 있는 자동 갱신이 없어요.' })] };
     const st = statusEl();
-    const payer = payerBox('c', st);
+    const payer = payerBox('c', st, true);
     const btn = h('button', { class: 'btn primary block', type: 'submit', text: '새 카드 등록하기' });
     const form = h('form', { class: 'stack', noValidate: true, onsubmit: (e) => {
       e.preventDefault();
@@ -2852,12 +2901,18 @@ async function startMembers(pageReady) {
   await loadMe();
   syncOwner();
   if (!(param('owner') !== null && !S.owner)) render();   // 맨 위 로그인 단추·바닥 약관 링크(주인 기기 등록 화면은 그대로)
-  if (!RETURN) { if (!S.session) trySso(); else ssoRemember(); }
+  // 휴대폰 결제·카드 등록에서 돌아온 페이지(PAY_BACK·SUB_BACK)에서는 ssoRemember 를 하지 않는다 — 그 함수는 50일에 한 번쯤 서버 주소로 페이지를 넘겨
+  //  메모리에만 둔 빌링키·결과가 사라진다(전체 검토 고침 10 ① — 먼치킨.com 처럼 돌아온 일을 먼저 마치고, 쿠키 맡기기는 다음에 열 때)
+  //  · 로그인이 풀린 채 돌아왔으면 조용한 로그인(trySso)을 기다린 뒤 이어서 마친다(② — 먼치킨.com 과 같은 꼴)
+  const back = Boolean(PAY_BACK || SUB_BACK);
+  let sso = null;
+  if (!RETURN) { if (!S.session) sso = trySso(); else if (!back) ssoRemember(); }
   // 회원 설정보다 먼저 열린 큰 화면에는 댓글 칸이 없다 → 다시 그린다(이미 있으면 openViewer 가 불러왔다)
   const id = viewer?.dataset.post;
   if (id && findPost(id) && !viewer.querySelector('[data-comments]')) { viewer.replaceChildren(viewerStage(findPost(id))); loadComments(id); }
   await pageReady;
   await handleReturn();
+  if (back && sso) await sso;   // trySso 는 오류를 삼킨다(로그인이 안 되면 아래가 로그인 창을 연다)
   if (PAY_BACK) await payBack(PAY_BACK);
   // 휴대폰 카드 등록(자동 갱신)에서 돌아옴(?sub=…) — 주소는 맨 처음에 이미 지웠다(SUB_BACK 에 떼어 둠)
   if (SUB_BACK) await subBack(SUB_BACK);

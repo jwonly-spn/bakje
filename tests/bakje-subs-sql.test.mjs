@@ -77,7 +77,7 @@ const createSubs = () => MIG.find((s) => s.startsWith('create table if not exist
 // ================= 마이그레이션 글 =================
 
 test('마이그레이션 SQL 문이 schema.sql 끝 구역(bakje_subs)에 같은 차례로 있다(주석 줄 뺀 문장 비교)', () => {
-  assert.equal(MIG.length, 11, '마이그레이션 문 11개(표 1 · 색인 3 · 권한 3 · bj_orders 칸 2 · 색인 1 · 카드 설정 1) — 파일이 없거나 다름');
+  assert.equal(MIG.length, 13, '마이그레이션 문 13개(표 1 · 색인 3 · 권한 3 · bj_orders 칸 3 · 색인 1 · granted 채우기 1 · 카드 설정 1) — 파일이 없거나 다름');
   const sec = sectionOf(SCHEMA_RAW, 'bakje_subs');
   assert.ok(sec, 'schema.sql 에 "-- 2026-11-23 bakje_subs:" 구역이 없어요');
   assert.deepEqual(statements(sec), MIG);
@@ -112,6 +112,11 @@ test('bj_subs 칸과 제약: plan·months·state check · member·album on delet
   const sub = MIG.indexOf('alter table bj_orders add column if not exists sub text references bj_subs(id) on delete set null');
   assert.ok(sub > MIG.indexOf(create), 'bj_orders.sub 는 bj_subs 뒤에');
   assert.ok(MIG.includes('alter table bj_orders add column if not exists sub_cycle int'));
+  // 카드 결제 기간 늘리기 표시(전체 검토 고침 5 — DB I1) · 이 칸이 생기기 전에 끝난 카드 결제는 늘린 것으로(예약 작업이 다시 늘리지 않게)
+  assert.ok(MIG.includes('alter table bj_orders add column if not exists granted bigint'));
+  const fill = MIG.indexOf("update bj_orders set granted = done where state = 'paid' and pay = 'card' and granted is null");
+  assert.ok(fill > MIG.indexOf('alter table bj_orders add column if not exists granted bigint'), 'granted 칸을 만든 뒤 채움');
+  assert.deepEqual(MIG.filter((s) => s.startsWith('update bj_orders')).length, 1, 'bj_orders 는 이 한 문만 바꿈');
 });
 
 test('색인 넷: bj_subs_one · bj_subs_key · bj_subs_due · bj_orders_sub_once', () => {
