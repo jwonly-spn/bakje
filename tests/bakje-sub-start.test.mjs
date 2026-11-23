@@ -892,6 +892,94 @@ test('sub-key 잠금: 처리 중(15분 안 잠금)이면 409 · 동시에 두 �
 
 // ================= finishCard · subPaid =================
 
+test('자기 구독의 키는 절대 안 지움(고침 라운드 2): 같은 키로 again 중 update 가 빗나감(잠금이 다른 요청에 넘어감 · 그 사이 active) → 409 · DELETE 0 · key_gone false · billing_key 그대로', async () => {
+  for (const what of ['잠금이 넘어감', 'active 로 바뀜']) {
+    const s = setup({ now: NOW, card: SUB_LIVE });
+    s.net.chargeWith(() => { s.net.setDown(true); return 'LOST_NONE'; });
+    const a = await turnOn(s, 'mDj', { plan: 'munchkin', months: 1 });
+    assert.equal(ok(a.res).state, 'pending', what);
+    s.net.setDown(false);
+    s.net.chargeWith(null);
+    const before = structuredClone(subOf(s, a.r.sub.id));
+    // again 길의 저장 update(channel·card_label) 바로 앞에 다른 요청이 끼어듦
+    const from = s.db.from;
+    s.db.from = (name) => {
+      const b = from(name);
+      if (name === 'bj_subs') {
+        const up = b.update;
+        b.update = (v) => {
+          if ('card_label' in v && !('billing_key' in v)) Object.assign(subOf(s, a.r.sub.id), what === '잠금이 넘어감' ? { lock_at: NOW + 1 } : { state: 'active', cycle: 1 });
+          return up(v);
+        };
+      }
+      return b;
+    };
+    const res = await s.call('mDj', 'sub-key', { id: a.r.sub.id, billingKey: a.k.billingKey });
+    assert.equal(res.status, 409, what);
+    assert.equal(res.body.error, CHECKING, what);
+    assert.equal(deletes(s).length, 0, what + ' 자기 키를 지우지 않음');
+    assert.equal(s.net.keys[a.k.billingKey].status, 'ISSUED', what);
+    const after = subOf(s, a.r.sub.id);
+    assert.equal(after.key_gone, false, what);
+    assert.equal(after.billing_key, before.billing_key, what);
+    assert.equal(after.key_hash, sha(a.k.billingKey), what);
+    assert.equal(posts(s).length, 1, what);
+  }
+  // 키를 처음 받는 길(again 아님)도 같음: 그 사이 다른 요청이 같은 키를 이 구독에 저장했으면 빗나감 → 409 · 지우지 않음
+  const t = setup({ now: NOW, card: SUB_LIVE });
+  const r = ok(await start(t, 'mDj', { plan: 'munchkin', months: 1 }));
+  const k = keyFor(t, r.issue, 'mDj');
+  const from = t.db.from;
+  t.db.from = (name) => {
+    const b = from(name);
+    if (name === 'bj_subs') {
+      const up = b.update;
+      b.update = (v) => { if ('billing_key' in v && v.billing_key) Object.assign(subOf(t, r.sub.id), { key_gone: false, key_hash: sha(k.billingKey), billing_key: 'v1.stored-by-other-request-0001' }); return up(v); };
+    }
+    return b;
+  };
+  const res = await t.call('mDj', 'sub-key', { id: r.sub.id, billingKey: k.billingKey });
+  assert.equal(res.status, 409);
+  assert.equal(res.body.error, ENDED);
+  assert.equal(deletes(t).length, 0);
+  assert.equal(subOf(t, r.sub.id).billing_key, 'v1.stored-by-other-request-0001');
+  assert.equal(subOf(t, r.sub.id).key_gone, false);
+});
+
+test('늦은 결제(lateCard)·같은 회차 두 번째(twiceSub) 푸시 제목(고침 라운드 2): 구독 신청이고 환불이 필요하면 "🔁 자동 결제 ○○원 ⚠️ 환불 필요" · 테스트 돈이면 "🔁 자동 결제 ○○원" · 카드 1회 제목은 그대로', async () => {
+  const sub = subSeed('slate0000001', 'mDj', 'canceled', { canceled: NOW - 1000 });
+  const cases = [
+    ['구독 늦은 결제 LIVE', orderSeed('olate0000001', 'mDj', '밤톨', { sub: 'slate0000001', sub_cycle: 1, state: 'canceled', done: NOW - 1000, pay_channel: 'NONE' }), {}, '🔁 자동 결제 3,000원 ⚠️ 환불 필요'],
+    ['구독 늦은 결제 TEST', orderSeed('olate0000002', 'mDj', '밤톨', { sub: 'slate0000001', sub_cycle: 1, state: 'canceled', done: NOW - 1000, pay_channel: 'NONE' }), { channel: { ...BILL_TEST_CHANNEL } }, '🔁 자동 결제 3,000원'],
+    ['카드 1회 늦은 결제 LIVE', orderSeed('olate0000003', 'mDj', '밤톨', { state: 'canceled', done: NOW - 1000 }), {}, '⚠️ 취소한 신청에 결제 3,000원']
+  ];
+  for (const [what, order, over, want] of cases) {
+    const s = setup({ now: NOW, card: SUB_LIVE, subs: [sub], orders: [order] });
+    const titles = await pushTitles(s, async () => {
+      const m = loadBilling(['finishCard'], { console: quietConsole });
+      m.makeHandler({ db: s.db, env: (k) => s.env[k], fetch: s.net.fetch, clock: () => NOW });
+      const o = row(s, order.id);
+      const r = await m.finishCard(structuredClone(o), NOW, payment(o, over));
+      assert.equal(r.state, 'failed', what);
+    });
+    assert.deepEqual(titles, [want], what);
+    if (order.sub) assert.equal(s.net.hooks[0].split('\n')[0], '🔁 자동 결제 3,000원', what + ' 알림 첫 줄');
+  }
+  // twiceSub(LIVE) — 같은 회차가 이미 paid
+  const twiceSubRow = subSeed('stwice000009', 'mDj', 'active', { billing_key: 'v1.made-up-sealed-0001', key_hash: 'made-up-hash-0001', key_gone: false, cycle: 1 });
+  const s = setup({ now: NOW, card: SUB_LIVE, subs: [twiceSubRow], orders: [
+    orderSeed('otwice000091', 'mDj', '밤톨', { sub: 'stwice000009', sub_cycle: 1, state: 'paid', done: NOW - 1000, pay_channel: 'LIVE' }),
+    orderSeed('otwice000092', 'mDj', '밤톨', { sub: 'stwice000009', sub_cycle: 1 })] });
+  const titles = await pushTitles(s, async () => {
+    const m = loadBilling(['finishCard'], { console: quietConsole });
+    m.makeHandler({ db: s.db, env: (k) => s.env[k], fetch: s.net.fetch, clock: () => NOW });
+    const o = row(s, 'otwice000092');
+    assert.equal((await m.finishCard(structuredClone(o), NOW, payment(o))).state, 'twice');
+  });
+  assert.deepEqual(titles, ['🔁 자동 결제 3,000원 ⚠️ 환불 필요']);
+  assert.equal(s.net.hooks[0].split('\n')[0], '⚠️ 같은 회차에 결제가 두 번 — 환불 필요', '디스코드 첫 줄은 과제 글 그대로');
+});
+
 test('finishCard 같은 회차 두 번째 성공(bj_orders_sub_once 23505 → twiceSub): 그 신청 canceled·note·pay_channel·pay_at · 기간 안 늘림 · LIVE 면 환불 알림 / TEST 면 알림 없음', async () => {
   const sub = subSeed('stwice000001', 'mDj', 'active', { billing_key: 'v1.made-up-sealed-0001', key_hash: 'made-up-hash-0001', key_gone: false, cycle: 1, next_at: K('2027-01-28T10:00') });
   const first = orderSeed('otwice000001', 'mDj', '밤톨', { sub: 'stwice000001', sub_cycle: 1, state: 'paid', done: NOW - 30000, pay_channel: 'LIVE', pay_at: NOW - 30000 });

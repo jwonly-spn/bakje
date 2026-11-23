@@ -246,6 +246,8 @@ const orderOut = (o: any) => ({ id: o.id, plan: o.plan, months: o.months, amount
   sub: o.sub ?? null, subCycle: o.sub_cycle ?? null });
 const periodText = (o: any) => (o.months ? `${o.months === 12 ? '1년' : o.months + '개월'}` : `${new Date(Number(o.until_to) + 9 * 3600000).toISOString().slice(0, 10)}까지`);
 const won = (n: number) => n.toLocaleString('ko-KR') + '원';
+// 자동 갱신 회차 신청(v7, o.sub 있음)의 운영자 알림 제목 "🔁 자동 결제 ○○원" — 환불이 필요하면 뒤에 " ⚠️ 환불 필요" · 보통 신청이면 빈 글(원래 제목을 씀)
+const autoTitle = (o: any, refund = false) => (o?.sub ? `🔁 자동 결제 ${won(Number(o.amount) || 0)}${refund ? ' ⚠️ 환불 필요' : ''}` : '');
 async function notifyOps(text: string, title: string, body: string) {
   await pushTo(null, { title, body, url: '/ops/', badge: await waitingCount() });
   const url = env('BILLING_WEBHOOK');
@@ -589,9 +591,9 @@ async function finishCard(o: any, now: number, got?: any): Promise<{ state: stri
   const at = Number.isFinite(paidAt) ? paidAt : now;
   const what = `${o.nick || '(닉네임 없음)'} · ${PLANS[o.plan].name} ${periodText(o)}`;
   // 자동 갱신 회차 신청(v7): 운영자 알림 제목·첫 줄이 "🔁 자동 결제 ○○원"(그 아래 줄은 카드 1회와 같은 글) · 환불이 필요한 때는 푸시 제목 뒤에 " ⚠️ 환불 필요"
-  const auto = o.sub ? `🔁 자동 결제 ${won(o.amount)}` : '';
+  const auto = autoTitle(o);
   const head = auto ? auto + '\n' : '';
-  const refundTitle = auto ? auto + ' ⚠️ 환불 필요' : '';
+  const refundTitle = autoTitle(o, true);
   // paid·test 로 바꾸기: 같은 회차의 다른 신청이 이미 paid·test 면 유일 색인 bj_orders_sub_once 가 막는다(23505 — 다섯 겹 ④) → twiceSub
   const settle = async (v: Record<string, unknown>) => {
     const up = await db.from('bj_orders').update(v).eq('id', o.id).eq('state', 'pending').select('*');
@@ -644,7 +646,7 @@ async function twiceSub(o: any, now: number, p: any): Promise<{ state: string; o
   if (r?.[0] && channel === 'LIVE') {
     const what = `${o.nick || '(닉네임 없음)'} · ${PLANS[o.plan].name} ${periodText(o)} · ${o.sub_cycle}회차`;
     await quiet(notifyOps(`⚠️ 같은 회차에 결제가 두 번 — 환불 필요\n${what}\n금액 ${won(o.amount)} · 결제 번호 ${o.pay_id}\n이용 기간은 한 번만 늘렸어요. 포트원 콘솔에서 이 결제를 취소해 주세요.`,
-      '⚠️ 같은 회차에 결제가 두 번 — 환불 필요', `${what}\n환불(결제 취소)이 필요해요.`));
+      autoTitle(o, true), `${what}\n같은 회차에 결제가 두 번 — 환불(결제 취소)이 필요해요.`));
   }
   return { state: 'twice', order: row, message: CARD_DONE_MSG.twice };
 }
@@ -671,9 +673,11 @@ async function lateCard(o: any, now: number, got?: any) {
     const what = `${o.nick || '(닉네임 없음)'} · ${PLANS[o.plan].name} ${periodText(o)}`;
     const total = isObj(p.amount) ? Number(p.amount.total) : NaN;
     const why = o.state === 'rejected' ? '거절한' : '취소한';
-    if (real) await quiet(notifyOps(`⚠️ ${why} 신청에 결제가 들어왔어요 — 환불 필요\n${what}\n결제 금액 ${Number.isFinite(total) ? won(total) : '?'} · 결제 번호 ${o.pay_id}\n이용권은 주지 않았어요. 포트원 콘솔에서 결제를 취소해 주세요.`,
-      `⚠️ ${why} 신청에 결제 ${Number.isFinite(total) ? won(total) : ''}`, `${what}\n환불(결제 취소)이 필요해요.`));
-    else await quiet(notifyOps(`🧪 ${why} 신청에 테스트 결제가 들어왔어요(실제 돈 아님)\n${what}\n결제 번호 ${o.pay_id}`, `🧪 ${why} 신청에 테스트 결제`, what));
+    // 자동 갱신 회차 신청(v7): 제목·첫 줄 "🔁 자동 결제 ○○원" — 실제 돈이면 제목 뒤 " ⚠️ 환불 필요"(고침 라운드 2)
+    const head = autoTitle(o) ? autoTitle(o) + '\n' : '';
+    if (real) await quiet(notifyOps(`${head}⚠️ ${why} 신청에 결제가 들어왔어요 — 환불 필요\n${what}\n결제 금액 ${Number.isFinite(total) ? won(total) : '?'} · 결제 번호 ${o.pay_id}\n이용권은 주지 않았어요. 포트원 콘솔에서 결제를 취소해 주세요.`,
+      autoTitle(o, true) || `⚠️ ${why} 신청에 결제 ${Number.isFinite(total) ? won(total) : ''}`, `${what}\n환불(결제 취소)이 필요해요.`));
+    else await quiet(notifyOps(`${head}🧪 ${why} 신청에 테스트 결제가 들어왔어요(실제 돈 아님)\n${what}\n결제 번호 ${o.pay_id}`, autoTitle(o) || `🧪 ${why} 신청에 테스트 결제`, what));
   }
   return { state: 'failed', order: row, message: real ? CARD_DONE_MSG.late : base.message };
 }
@@ -919,11 +923,13 @@ async function firstFailed(sub: any, o: any, key: string, why: string, note: str
   if (o) await q(db.from('bj_orders').update({ state: 'canceled', done: now, pay_channel: 'NONE', note }).eq('id', o.id).eq('state', 'pending').is('pay_channel', null));
   if (await portoneDeleteKey(key)) await qs(db.from('bj_subs').update({ key_gone: true, billing_key: null }).eq('id', sub.id).eq('state', 'canceled'));
 }
-// 끝난 구독에 늦게 온 카드 등록: 다른 자동 갱신이 쓰는 빌링키가 아니면 포트원에서 지운다(이 구독에 남은 같은 키면 그 표시도)
+// 어느 구독에도 붙지 않은 카드 등록(늦게 옴·다른 키·저장이 빗나감)만 포트원에서 지운다.
+//  지금 DB 에서 이 빌링키를 쥔 구독(key_gone false)이 하나라도 있으면 — 이 구독 자신이라도(잠금이 넘어가 다른 요청이 저장함 등) — 지우지 않는다(고침 라운드 2).
+//  끝난 구독이 아직 쥔 키는 예약 작업 정리 ④ 가 지우고 key_gone 을 맞춘다.
 async function dropLateKey(sub: any, key: string, hash: string) {
-  const used: any[] = await qs(db.from('bj_subs').select('id').eq('key_hash', hash).eq('key_gone', false).neq('id', sub.id).limit(1));
-  if (used.length) return;
-  if (await portoneDeleteKey(key)) await qs(db.from('bj_subs').update({ key_gone: true, billing_key: null }).eq('id', sub.id).eq('key_hash', hash).eq('key_gone', false));
+  const held: any[] = await qs(db.from('bj_subs').select('id').eq('key_hash', hash).eq('key_gone', false).limit(1));
+  if (held.length) return;
+  await portoneDeleteKey(key);
 }
 // sub-key 본체(잠금을 쥔 채 — 부르는 쪽이 끝에 푼다): 빌링키 확인 → 끝난 구독이면 지우고 409 → 저장 → 첫 회차 결제(또는 결제 없이 켜기)
 async function useKey(sub: any, key: string, given: unknown, me: any, now: number) {
