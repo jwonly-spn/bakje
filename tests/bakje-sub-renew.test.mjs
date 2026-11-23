@@ -565,7 +565,7 @@ test('결제 거절(POST 가 답했는데 결제 없음) → 실패로 셈(끊�
 
 // ================= ② 켜다 만 ready 정리 =================
 
-test('ready 정리(②): 빌링키 없는 ready 가 25시간 → canceled·첫 신청 canceled NONE · 23시간은 그대로 · 15분 안 잠금은 건너뜀(S5) · 빌링키 있는 ready + 첫 신청 결제 PAID → active(H2) · 결제 없음(404) → P3 canceled + 같은 차례 DELETE', async () => {
+test('ready 정리(②): 빌링키 없는 ready 가 25시간 → canceled·첫 신청 canceled NONE · 23시간은 그대로 · 15분 안 잠금은 건너뜀(S5) · 빌링키 있는 ready + 첫 신청 결제 PAID → active(H2) · 하루 넘은 첫 신청이 결제 없음(404) → P3 canceled + 같은 차례 DELETE', async () => {
   const star = { id: 'mStar', login_id: 'byeolbit', nickname: '별빛', verified: false, state: 'active', is_admin: false, role: 'dj' };
   const ready = (more) => ({ state: 'ready', cycle: 0, next_at: null, ...more });
   const { s, keys } = await prep({
@@ -574,14 +574,14 @@ test('ready 정리(②): 빌링키 없는 ready 가 25시간 → canceled·첫 �
       ['sold00000001', 'mDj', ready({ ...NO_KEY, created: NOW - 25 * 3600000 })],
       ['syoung000001', 'mKg', ready({ ...NO_KEY, created: NOW - 23 * 3600000 })],
       ['spaid0000001', 'mEtc', ready({ created: NOW - 600000 })],
-      ['snone0000001', 'mOp', ready({ created: NOW - 600000 })],
+      ['snone0000001', 'mOp', ready({ created: NOW - 25 * 3600000 })],
       ['slock0000001', 'mStar', ready({ ...NO_KEY, created: NOW - 25 * 3600000, lock_at: NOW - 60000 })]
     ],
     orders: [
       orderSeed('oold00000001', 'mDj', '밤톨', { sub: 'sold00000001', sub_cycle: 1 }),
       orderSeed('oyoung000001', 'mKg', '심사', { sub: 'syoung000001', sub_cycle: 1 }),
       orderSeed('opaid0000001', 'mEtc', '달무리', { sub: 'spaid0000001', sub_cycle: 1 }),
-      orderSeed('onone0000001', 'mOp', '운영', { sub: 'snone0000001', sub_cycle: 1 }),
+      orderSeed('onone0000001', 'mOp', '운영', { sub: 'snone0000001', sub_cycle: 1, created: NOW - 25 * 3600000 }),   // 404 → P3 는 첫 신청이 하루 넘었을 때만(과제 6 판정 ①)
       orderSeed('olock0000001', 'mStar', '별빛', { sub: 'slock0000001', sub_cycle: 1 })
     ]
   });
@@ -619,6 +619,49 @@ test('ready 정리(②): 빌링키 없는 ready 가 25시간 → canceled·첫 �
   assert.equal(deletes(s)[0].url, `https://api.portone.io/billing-keys/${encodeURIComponent(keys[3].billingKey)}`);
   assert.equal(posts(s).length, 0, 'ready 정리는 새로 결제하지 않음');
   assert.ok(!s.logs.some((l) => l.includes('결제 확인 열쇠가 없어요')), 'P3 의 지우기는 ④ 에 맡김(빈 키로 포트원을 부르지 않음)');
+  noSecrets(s, keys);
+});
+
+test('ready 정리 404(과제 6 판정 ①): 첫 신청이 하루 안이면 결제 없음(404)이어도 그대로(잠금 풂·키 그대로·DELETE 0 — 늦게 기록된 결제는 웹훅·다음 차례가 마침) · 하루가 넘으면 P3 · 거절(FAILED)은 하루 안이어도 바로 P3', async () => {
+  const ready = (more) => ({ state: 'ready', cycle: 0, next_at: null, ...more });
+  const { s, keys } = await prep({
+    // 구독 줄은 하루 넘었어도 첫 신청(결제 번호)이 하루 안이면 기다림 — 기준은 첫 신청을 만든 때
+    subs: [['swait0000001', 'mDj', ready({ created: NOW - 30 * 3600000 })], ['sfail0000001', 'mKg', ready({ created: NOW - 600000 })]],
+    orders: [orderSeed('owait0000001', 'mDj', '밤톨', { sub: 'swait0000001', sub_cycle: 1, created: NOW - 23 * 3600000 }),
+      orderSeed('ofail0000001', 'mKg', '심사', { sub: 'sfail0000001', sub_cycle: 1, created: NOW - 600000 })]
+  });
+  s.net.payments['mk-ofail0000001'] = payment(row(s, 'ofail0000001'), { status: 'FAILED' });
+  assert.deepEqual(await run(s), { ...ZERO, failed: 1, cleaned: 1 });
+  // 하루 안 + 결제 없음 → 그대로
+  const w = subOf(s, 'swait0000001');
+  assert.equal(w.state, 'ready');
+  assert.equal(w.lock_at, null, '잠금 풂');
+  assert.equal(w.key_gone, false);
+  assert.ok(w.billing_key);
+  assert.equal(w.last_error, '');
+  assert.equal(row(s, 'owait0000001').state, 'pending');
+  assert.equal(row(s, 'owait0000001').pay_channel, null);
+  // 거절 → 하루 안이어도 바로 P3 + 같은 차례 ④ 가 키를 지움
+  assert.equal(subOf(s, 'sfail0000001').state, 'canceled');
+  assert.equal(subOf(s, 'sfail0000001').last_error, 'card');
+  assert.equal(subOf(s, 'sfail0000001').key_gone, true);
+  assert.equal(row(s, 'ofail0000001').state, 'canceled');
+  assert.equal(row(s, 'ofail0000001').pay_channel, 'NONE');
+  assert.deepEqual(deletes(s).map((c) => c.url), [`https://api.portone.io/billing-keys/${encodeURIComponent(keys[1].billingKey)}`]);
+  // 10분 뒤에도(아직 하루 안) 그대로 — 한 번 더 물어봄
+  s.setNow(NOW + 10 * 60000);
+  assert.deepEqual(await run(s), ZERO);
+  assert.equal(subOf(s, 'swait0000001').state, 'ready');
+  assert.equal(s.net.calls.filter((c) => c.url.endsWith('/payments/mk-owait0000001')).length, 2);
+  // 하루가 넘음(첫 신청을 만든 지 25시간) → P3 + DELETE
+  s.setNow(NOW + 2 * 3600000);
+  assert.deepEqual(await run(s), { ...ZERO, failed: 1, cleaned: 1 });
+  assert.equal(subOf(s, 'swait0000001').state, 'canceled');
+  assert.equal(subOf(s, 'swait0000001').key_gone, true);
+  assert.equal(row(s, 'owait0000001').state, 'canceled');
+  assert.equal(row(s, 'owait0000001').pay_channel, 'NONE');
+  assert.equal(deletes(s).length, 2);
+  assert.equal(posts(s).length, 0, 'ready 정리는 새로 결제하지 않음');
   noSecrets(s, keys);
 });
 

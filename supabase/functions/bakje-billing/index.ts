@@ -49,6 +49,10 @@
 //  ④ 끄기·카드 바꾸기·운영자(과제 5): sub-cancel(잠금 중이면 409 · canceled + 카드 등록 지움 — 안 되면 예약 작업 정리가 다시 · 남은 기간 그대로)
 //     · sub-card(켜진 구독에 새 카드 등록 창 값 — 새 issueId) → sub-key 교체 길(새 키 저장 → 아무도 안 쥔 옛 키 지움 → 실패 중이면 잠금을 풀고 그 자리에서 renewOne 한 번)
 //     · 운영자 ops-subs(켜진 수·실패 중·오늘·내일 결제 — 한국 날짜 · 목록 200개) · ops-sub-cancel(대신 끄기) · ops-sub-now(테스트 구독만 다음 결제를 지금으로)
+//  ⑤ 포트원 웹훅(과제 6): POST /bakje-billing/portone-hook(Standard Webhooks 서명 · 5분 · 본문 4096 · 비밀 값 PORTONE_WEBHOOK_SECRET — 서명이 맞기 전엔 DB·포트원 없음)
+//     → 본문은 type·paymentId·billingKey 만 믿고 포트원에 다시 물음: Transaction.Paid(finishCard — 회차면 subPaid · 늦은 결제·답이 끊긴 결제의 마지막 안전망)
+//     · Transaction.Cancelled·PartialCancelled(paid 신청이면 운영자 알림 한 번) · BillingKey.Deleted(켜진 구독 멈춤 + 알림) — 몇 번 와도 결과는 한 번
+//     · 예약 작업 ② ready 정리: 첫 신청이 결제 없음(404)이면 하루(READY_TTL) 지난 뒤에만 P3(그 전엔 그대로 — 늦게 기록된 결제는 웹훅이 마침)
 //  bj_subs.billing_key·customer(잠근 글)·key_hash 는 답·console 기록·운영자 알림·오류 글 어디에도 넣지 않는다(bj_subs 쓰기 오류는 code 만 남김 — qs).
 // 주의: MCP 로 올릴 때 백슬래시-u 글자 표기가 풀려 버리므로 이 파일에는 그런 표기를 쓰지 않는다.
 import { createClient } from 'jsr:@supabase/supabase-js@2';
@@ -1007,6 +1011,9 @@ async function useKey(sub: any, key: string, given: unknown, me: any, now: numbe
     s1 = up.data?.[0];
     if (!s1) { await dropLateKey(sub, key, hash); throw fail(409, SUB_ENDED); }   // 그새 끝남(잠금이 15분 넘게 걸림 등)
   }
+  // 다음 결제일 기준(H2)이 될 지금 기간은 첫 신청을 읽기 전에 — 그 사이 웹훅(과제 6)이 첫 결제를 마쳐 기간을 늘렸으면 신청이 이미 paid 로 보여 endAfter 로 감
+  //  (기간 늘리기는 신청을 paid 로 바꾼 뒤에만 하므로, 이 뒤에 읽은 신청이 pending 이면 이 기간은 아직 안 늘어난 것)
+  const before = await subNow(s1.member, s1.plan, s1.album);
   const first: any[] = await q(db.from('bj_orders').select('*').eq('sub', sub.id).eq('sub_cycle', 1).order('created', { ascending: false }).limit(1));
   let o = first[0];
   const answer = async (state: string, order: any, message?: string) => {
@@ -1016,7 +1023,7 @@ async function useKey(sub: any, key: string, given: unknown, me: any, now: numbe
   };
   // ③-가 자동 갱신만 켜기(3-2 — 첫 회차 신청 없음): 결제 없이 active · 다음 결제 = 지금 끝 3일 전 10시(지났으면 지금)
   if (!o) {
-    const { ents, albumPaid } = await subNow(s1.member, s1.plan, s1.album);
+    const { ents, albumPaid } = before;
     const on: any[] = await qs(db.from('bj_subs').update({ state: 'active', next_at: Math.max(now, nextAtOf(subEndOf(s1.plan, ents, albumPaid))), tries: 0, last_error: '' })
       .eq('id', sub.id).eq('state', 'ready').select('id'));
     if (!on?.[0]) throw fail(409, SUB_ENDED);   // 그새 끝남(저장한 키는 예약 작업 정리 ④ 가 지움)
@@ -1025,9 +1032,8 @@ async function useKey(sub: any, key: string, given: unknown, me: any, now: numbe
   // 끝난 신청(paid·test — 다른 길이 먼저 마침)은 그 신청 기준 "결제 전 끝"(endAfter)으로 마침
   if (o.state === 'paid' || o.state === 'test') { await subPaid(s1, o, await endAfter(s1, o, now), now); return answer(o.state === 'test' ? 'test' : 'active', o); }
   if (o.state !== 'pending') { await firstFailed(s1, o, key, 'card', '자동 결제 실패', now); return answer('failed', o, SUB_FIRST_FAIL); }
-  // ③-나 첫 회차 결제. 다음 결제일 기준은 결제(기간 늘리기) 전에 셈(사전 점검 H2)
-  const { ents, albumPaid } = await subNow(s1.member, s1.plan, s1.album);
-  const expected = quoteEnd(s1.plan, Number(s1.months), ents, albumPaid, now);
+  // ③-나 첫 회차 결제. 다음 결제일 기준은 결제(기간 늘리기) 전에 셈(사전 점검 H2 — before 는 첫 신청을 읽기 전 기간)
+  const expected = quoteEnd(s1.plan, Number(s1.months), before.ents, before.albumPaid, now);
   let r: { state: string; order: any; message?: string } | null = null;
   // 앞 시도 먼저 조회(다섯 겹 ②): 앞 sub-key 가 결제를 보냈을 수 있음(키를 이미 받음) — 결제가 있으면 그 결제로 마침.
   //  가격 검사·금액 내리기보다 먼저(고침 라운드 1 Important 1 — 이미 낸 결제를 조회 없이 취소하거나 금액을 바꿔 "다름"이 되지 않게)
@@ -1087,13 +1093,17 @@ const SUB_WHY: Record<string, string> = {
   album: '추억앨범이 지워졌거나 주인이 바뀌었어요',
   price: '이용권이 준비 중(가격 0)이라 결제하지 않았어요'
 };
-// 운영자 알림 "⚠️ 자동 갱신 멈춤" — 닉네임·이용권·까닭 한 줄씩(빌링키·결제하는 분은 넣지 않음). 알림이 안 가도 멈춤은 그대로.
-async function stopNotice(sub: any, why: string) {
+// 자동 갱신 운영자 알림: 제목 한 줄 + 닉네임·이용권(+ 덧붙일 줄) 한 줄씩(빌링키·결제하는 분은 넣지 않음). 알림이 안 가도 하던 일은 그대로.
+async function subNotice(sub: any, head: string, extra = '') {
   await quiet((async () => {
     const m: any = sub.member ? await q(db.from('bj_members').select('nickname').eq('id', sub.member).maybeSingle()) : null;
-    const body = `${line(m?.nickname, 40) || '(닉네임 없음)'}\n${subName(sub.plan, Number(sub.months))}\n까닭: ${SUB_WHY[why] || why}`;
-    await notifyOps(`⚠️ 자동 갱신 멈춤\n${body}`, '⚠️ 자동 갱신 멈춤', body);
+    const body = `${line(m?.nickname, 40) || '(닉네임 없음)'}\n${subName(sub.plan, Number(sub.months))}${extra ? '\n' + extra : ''}`;
+    await notifyOps(`${head}\n${body}`, head, body);
   })());
+}
+// "⚠️ 자동 갱신 멈춤" — 닉네임·이용권·까닭 한 줄씩
+async function stopNotice(sub: any, why: string) {
+  await subNotice(sub, '⚠️ 자동 갱신 멈춤', `까닭: ${SUB_WHY[why] || why}`);
 }
 // 자동 결제가 안 됨(why: card·customer·key): 회차 신청(있으면) canceled 'NONE'·'자동 결제 실패'(돈이 들어온 적 있는 신청 — pay_channel 있음 — 은 그대로) · tries + 1
 //  · RENEW_TRIES 에 닿으면 stopped·next_at 없음 + 운영자 알림(기간은 원래 끝나는 날까지) · 아니면 failing·다음 한국 날짜 오전 10시
@@ -1203,7 +1213,9 @@ async function renewLocked(s: any, now: number, c: any, given: unknown): Promise
 }
 // 켜다 만 ready 정리(예약 작업 ② — 설계안 7장 "하루 지나도 ready 면 canceled") · 15분 안 잠금은 건너뜀(사전 점검 S5)
 //  카드 등록을 받음(key_gone false): 잠그고 첫 회차 신청을 봄 — 결제가 있으면 finishCard → subPaid(다음 결제일은 결제 전 셈 — H2)
-//   · 결제 없음(404)·거절·끝난 신청 → P3(canceled + 첫 신청 'NONE' — 카드 등록은 같은 차례 ④ 가 지움) · 결제 중·조회 실패는 그대로(다음 차례)
+//   · 거절(FAILED)·끝난 신청 → P3(canceled + 첫 신청 'NONE' — 카드 등록은 같은 차례 ④ 가 지움) · 결제 중·조회 실패는 그대로(다음 차례)
+//   · 결제 없음(404)은 첫 신청을 만든 지 하루(READY_TTL) 넘었을 때만 P3, 그 전엔 그대로(장부 Task 6 판정 ① — 포트원이 결제를 늦게 기록하면
+//     웹훅·다음 차례가 pending 신청으로 정상 마침 · 일찍 취소하면 늦은 결제가 환불 소동이 됨)
 //   · 첫 신청이 없음(결제 없이 켜기가 끝나지 못함)이면 하루 뒤 canceled. 답 'charged' | 'failed' | 'cleaned' | null(그대로)
 async function readyKeyed(r: any, now: number) {
   const got: any[] = await qs(db.from('bj_subs').update({ lock_at: now }).eq('id', r.id).eq('state', 'ready').eq('key_gone', false)
@@ -1211,6 +1223,8 @@ async function readyKeyed(r: any, now: number) {
   const s = got?.[0];
   if (!s) return null;
   try {
+    // 지금 기간은 첫 신청을 읽기 전에(H2 — 그 사이 웹훅이 마쳐 기간을 늘렸으면 신청이 paid 로 보여 endAfter 로 감 · renewLocked 와 같은 차례)
+    const { ents, albumPaid } = await subNow(s.member ?? null, s.plan, s.album ?? null);
     const first: any = ((await q(db.from('bj_orders').select('*').eq('sub', s.id).eq('sub_cycle', 1).order('created', { ascending: false }).limit(1))) as any[])[0];
     const p3 = async (o: any) => { await firstFailed(s, o, '', 'card', '자동 결제 실패', now); return 'failed'; };
     if (!first) {
@@ -1220,12 +1234,12 @@ async function readyKeyed(r: any, now: number) {
     }
     if (first.state === 'paid' || first.state === 'test') { await subPaid(s, first, await endAfter(s, first, now), now); return 'charged'; }
     if (first.state !== 'pending') return p3(first);
-    const { ents, albumPaid } = await subNow(s.member ?? null, s.plan, s.album ?? null);
     const expected = quoteEnd(s.plan, Number(s.months), ents, albumPaid, now);
     let p: any;
     try { p = await portonePayment(first.pay_id); } catch (e) { if (e instanceof Fail) return null; throw e; }
     const st = p ? String(p.status || '') : '';
-    if (!p || st === 'FAILED') return p3(first);
+    if (st === 'FAILED') return p3(first);
+    if (!p) return Number(first.created) < now - READY_TTL ? p3(first) : null;
     if (st !== 'PAID' && st !== 'CANCELLED' && st !== 'PARTIAL_CANCELLED') return null;
     const done = await finishCard(first, now, p);
     if (done.state === 'paid' || done.state === 'test') { await subPaid(s, done.order, expected, now); return 'charged'; }
@@ -1366,6 +1380,115 @@ async function swapKey(sub: any, key: string, hash: string, info: any, ch: any, 
   if (r === 'moved') return answer('active');
   if (r === 'skipped') return answer('pending', null, SUB_PAY_WAIT);   // 예약 작업이 먼저 잡았거나 결과를 아직 모름
   return answer('failed', null, SUB_SWAP_FAIL);
+}
+
+// ── 포트원 웹훅(v7 과제 6 — 설계안 6-4 · 계획 R3): POST /bakje-billing/portone-hook ──
+// 회원 로그인 없이 열리는 길이라 서명이 맞기 전엔 DB·포트원을 하나도 부르지 않는다: 본문 크기(413) → 비밀 값(503) → 머리말·시각·서명(401) → 그다음에만 본문을 푼다.
+//  서명(Standard Webhooks): 글 = `${webhook-id}.${webhook-timestamp}.${본문 그대로}` · HMAC-SHA256 · 열쇠 = 비밀 값 PORTONE_WEBHOOK_SECRET(앞의 whsec_ 를 떼고 base64 를 풂)
+//   · webhook-signature 는 빈칸으로 나뉜 v1,<base64> 여럿 — 하나라도 같으면 됨(같은 길이 비교 · 포트원이 열쇠를 바꾸는 동안 둘이 옴)
+//   · webhook-timestamp(초)가 지금과 5분 넘게 다르면 401(옛 웹훅 다시 보내기 막음)
+//  본문은 type 과 data.paymentId·data.billingKey 만 믿는다 — 금액·상점·상태는 늘 포트원에 다시 물어 정한다. 같은 웹훅이 몇 번 와도 결과는 한 번(조건부 update · 한 번만 세기).
+//  답: 처리했거나 할 것이 없으면 늘 200 {ok:true} · DB·포트원을 못 불러 처리하지 못했으면 503(포트원이 다시 보냄 — 늦은 결제를 잃지 않게)
+//  서명·비밀 값·본문은 기록에 남기지 않는다(오류 때 type 과 상태 숫자만).
+const HOOK_MAX = 4096, HOOK_SKEW = 5 * 60000;   // 본문 크기(handle 과 같은 값) · 시각 차이 5분
+const HOOK_CANCEL = '↩️ 카드 결제가 취소됐어요 — 이용 기간은 그대로예요';
+const HOOK_KEY_GONE = '⚠️ 등록 카드가 지워져 자동 갱신 멈춤';
+const b64 = (buf: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+async function portoneHook(req: Request, now: number) {
+  const body = new Uint8Array(await req.arrayBuffer());
+  if (body.length > HOOK_MAX) return json(413, { ok: false });
+  const secret = env('PORTONE_WEBHOOK_SECRET');
+  let key: Uint8Array | null = null;
+  try { key = secret ? Uint8Array.from(atob(secret.replace(/^whsec_/, '')), (ch) => ch.charCodeAt(0)) : null; } catch { key = null; }
+  if (!key || !key.length) { console.error('portone 웹훅: 비밀 값 PORTONE_WEBHOOK_SECRET 가 없거나 모양이 달라요'); return json(503, { ok: false }); }
+  const id = req.headers.get('webhook-id') || '', ts = req.headers.get('webhook-timestamp') || '', sigs = req.headers.get('webhook-signature') || '';
+  if (!id || !sigs || !/^[0-9]+$/.test(ts) || !(Math.abs(now - Number(ts) * 1000) <= HOOK_SKEW)) return json(401, { ok: false });
+  const hmac = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const want = b64(await crypto.subtle.sign('HMAC', hmac, cat(enc.encode(`${id}.${ts}.`), body)));
+  let good = false;
+  for (const part of sigs.split(' ')) {   // 맞는 것을 찾아도 끝까지 봄(어느 자리가 맞는지 시간으로 드러나지 않게)
+    const i = part.indexOf(',');
+    if (i > 0 && part.slice(0, i) === 'v1' && sameText(part.slice(i + 1), want)) good = true;
+  }
+  if (!good) return json(401, { ok: false });
+  let b: any = null;
+  try { b = JSON.parse(new TextDecoder().decode(body)); } catch { /* 모르는 모양 — 아무것도 안 함 */ }
+  const type = isObj(b) && typeof b.type === 'string' ? b.type : '';
+  const data = isObj(b) && isObj(b.data) ? b.data : {};
+  const text = (v: unknown) => (typeof v === 'string' ? v : '');
+  try {
+    if (type === 'Transaction.Paid') await hookPaid(text(data.paymentId), now);
+    else if (type === 'Transaction.Cancelled' || type === 'Transaction.PartialCancelled') await hookCancelled(text(data.paymentId), id);
+    else if (type === 'BillingKey.Deleted') await hookKeyGone(text(data.billingKey));
+  } catch (e) {
+    if (!(e instanceof Fail)) throw e;
+    console.error('portone 웹훅', type, e.status);
+    return json(503, { ok: false });
+  }
+  return json(200, { ok: true });
+}
+// Transaction.Paid: 그 결제 번호의 카드 신청을 finishCard(포트원 조회 답으로만 — 기다림이면 paid·test, 취소·거절한 신청이면 lateCard 환불 알림 한 번, 끝난 신청은 그대로)
+//  · 자동 갱신 회차 신청이면 subPaid(끈·멈춘 구독은 회차만 — M2). 다음 결제일 기준(expectedEnd)은 renew-run 과 같은 셈(장부 Task 6 판정 ②·사전 점검 H2):
+//    그 회원의 지금 기간을 먼저 읽고 신청을 다시 읽어 — 그때도 pending 이면 그 기간은 아직 안 늘어난 것(늘리기는 paid 로 바꾼 뒤에만) → quoteEnd(finishCard 전)
+//    · 이미 paid·test 로 끝났거나 같은 회차 두 번째(twice)면 끝난 신청 기준 endAfter(subPaid 조건 cycle 이라 두 번 불려도 한 번)
+//  웹훅은 결제를 새로 하지 않는다(POST 없음) — 예약 결제가 잠근 채 기다리는 회차여도 마치기만(그쪽 finishCard·subPaid 는 조건부라 빗나감).
+async function hookPaid(payId: string, now: number) {
+  if (!PAY_ID_RE.test(payId)) return;
+  const o: any = await q(db.from('bj_orders').select('*').eq('pay_id', payId).eq('pay', 'card').maybeSingle());
+  if (!o) return;
+  const sub: any = o.sub ? await qs(db.from('bj_subs').select(SUB_COLS).eq('id', o.sub).maybeSingle()) : null;
+  if (!sub) { await finishCard(o, now); return; }
+  const before = await subNow(sub.member ?? null, sub.plan, sub.album ?? null);
+  const cur: any = (await reread(o)) || o;
+  if (cur.state === 'paid' || cur.state === 'test') { await subPaid(sub, cur, await endAfter(sub, cur, now), now); return; }
+  if (cur.state !== 'pending') { await finishCard(cur, now); return; }   // 취소·거절한 회차 신청 → lateCard
+  const expected = quoteEnd(sub.plan, Number(sub.months), before.ents, before.albumPaid, now);
+  const r = await finishCard(cur, now);
+  if (r.state === 'paid' || r.state === 'test') await subPaid(sub, r.order, expected, now);
+  else if (r.state === 'twice') {
+    const d: any = ((await q(db.from('bj_orders').select('*').eq('sub', sub.id).eq('sub_cycle', cur.sub_cycle).in('state', ['paid', 'test']).limit(1))) as any[])[0];
+    if (d) await subPaid(sub, d, await endAfter(sub, d, now), now);
+  }
+}
+// Transaction.Cancelled·PartialCancelled: paid 카드 신청이고 포트원 조회도 취소(CANCELLED·PARTIAL_CANCELLED)면 운영자 알림 — 신청·금액 한 줄씩
+//  · 같은 웹훅(webhook-id)은 하루 한 번만(bjwh: — 포트원 재시도) · 한 번만 세기는 조회로 취소를 본 뒤에(조회가 실패해 다시 오면 그때 알리게)
+//  · 이용 기간·신청 상태는 그대로(되돌릴지는 운영자가 정함)
+async function hookCancelled(payId: string, msgId: string) {
+  if (!PAY_ID_RE.test(payId)) return;
+  const o: any = await q(db.from('bj_orders').select('*').eq('pay_id', payId).eq('pay', 'card').eq('state', 'paid').maybeSingle());
+  if (!o) return;
+  const p = await portonePayment(payId);
+  const st = p ? String(p.status || '') : '';
+  if (st !== 'CANCELLED' && st !== 'PARTIAL_CANCELLED') return;
+  if (!await hit('bjwh:' + msgId, 86400, 1)) return;
+  const what = `${o.nick || '(닉네임 없음)'} · ${PLANS[o.plan].name} ${periodText(o)}${o.sub ? ` · ${o.sub_cycle}회차` : ''}`;
+  const cut = isObj(p.amount) ? Number(p.amount.cancelled) : NaN;
+  const money = `금액 ${won(Number(o.amount) || 0)}${Number.isFinite(cut) && cut > 0 ? ` · 취소 ${won(cut)}` : ''}`;
+  await quiet(notifyOps(`${HOOK_CANCEL}\n신청 ${what}\n${money}`, '↩️ 카드 결제가 취소됐어요', `${what}\n${money}\n이용 기간은 그대로예요.`));
+}
+// BillingKey.Deleted: 그 빌링키를 쥔 구독(key_hash · key_gone false)이 있고 포트원 조회가 DELETED 면 key_gone true·잠근 빌링키·결제하는 분 비움(dropKey 와 같은 칸)
+//  · 켜진(active·failing) 구독이고 회원이 있고 막히지 않았으면 stopped·까닭 'key'·next_at 없음 + 알림 "⚠️ 등록 카드가 지워져 자동 갱신 멈춤"(이용 기간은 원래 끝나는 날까지)
+//  · 끈·멈춘·ready 구독, 막힘·탈퇴 회원의 켜진 구독은 칸만 맞추고 상태·알림 없음 — 우리가 지운 키의 웹훅(sub-cancel·첫 결제 실패는 상태를 먼저 바꾸고 지우지만,
+//    예약 작업 ④ 는 막힘·탈퇴 회원의 켜진 구독을 상태 그대로 둔 채 지우고 나서 key_gone 을 씀 — 장부 Task 6 판정 ③) · 이미 맞춘 키는 포트원에도 다시 묻지 않음
+async function hookKeyGone(key: string) {
+  const k = line(key, 200);
+  if (!k || !/^[!-~]+$/.test(k)) return;
+  const held: any[] = await qs(db.from('bj_subs').select(SUB_COLS).eq('key_hash', await sha256hex(k)).eq('key_gone', false));
+  if (!held.length) return;
+  const info = await portoneBillingKey(k);
+  if (!info || info.status !== 'DELETED') return;
+  const gone = { key_gone: true, billing_key: null, customer: null };
+  for (const s of held) {
+    if (s.state === 'active' || s.state === 'failing') {
+      const m: any = s.member ? await q(db.from('bj_members').select('state').eq('id', s.member).maybeSingle()) : null;
+      if (m && m.state !== 'banned') {
+        const stop: any[] = await qs(db.from('bj_subs').update({ ...gone, state: 'stopped', next_at: null, last_error: 'key' }).eq('id', s.id).eq('key_gone', false)
+          .in('state', ['active', 'failing']).select('id'));
+        if (stop?.[0]) { await subNotice(s, HOOK_KEY_GONE); continue; }
+      }
+    }
+    await qs(db.from('bj_subs').update(gone).eq('id', s.id).eq('key_gone', false));
+  }
 }
 
 async function handle(req: Request, now: number) {
@@ -1679,6 +1802,8 @@ function makeHandler(deps: { db: any; env: (k: string) => string | undefined; fe
         if (!(await renewKeyOk(req))) return json(401, { ok: false });
         return json(200, { ok: true, ...(await runRenew(clock())) });
       }
+      // 포트원 웹훅(과제 6): 서명이 맞기 전엔 DB·포트원을 부르지 않음 · 답 200 {ok:true} | 401 · 413 · 503 {ok:false}
+      if (req.method === 'POST' && route === 'portone-hook') return await portoneHook(req, clock());
       if (req.method === 'POST' && (route === '' || route === 'api')) return json(200, await handle(req, clock()));
       return json(404, { ok: false, error: '찾을 수 없어요.' });
     } catch (e) {
