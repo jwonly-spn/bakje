@@ -68,7 +68,12 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 .plan.new-album { font-weight: 600; background: var(--green-bg); color: var(--green); border-radius: 10px; padding: 8px 10px; }
 .card-btns { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }
 .row-card { background: var(--card); border-radius: 14px; padding: 12px 14px; display: flex; justify-content: space-between; gap: 10px; }
-.row-card .right { text-align: right; display: grid; gap: 4px; justify-items: end; }
+.row-card .right, .sub-row .right { text-align: right; display: grid; gap: 4px; justify-items: end; }
+/* 자동 갱신(처리한 것 맨 위 — 2026-11-24 정기결제): 설정의 "알림 받는 기기" 줄과 같은 모양, 단추는 그 아래 한 줄 */
+.dev.sub-row { display: grid; grid-template-columns: 1fr auto; align-items: start; }
+.dev.sub-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.sub-btns { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.sub-sum.error { font-size: 13px; }
 
 /* 설정 */
 .group { background: var(--card); border-radius: 16px; padding: 14px; display: grid; gap: 10px; }

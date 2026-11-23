@@ -13,7 +13,11 @@
 //   · 가짜 카드 결제창(__bjMockPortOne.requestPayment): mock_pay 가 ok·fail·cancel·mobile-ok·mobile-cancel 이면 그대로, 없으면 화면에 가짜 창
 //   · 시험용(이 페이지 메모리에만): window.__bjCalls = 부른 bakje-billing 동작 이름 · __bjLastIssue = 등록 창에 넘긴 값 · __bjLastSubKey = sub-key 에 보낸 칸 이름
 //  가짜 빌링키는 이 가짜 서버 장부(sessionStorage mock_st)에만 — 진짜 값이 아님.
-//  운영자 앱(/bakje/ops/?mock=…)에도 끼워지지만 지금은 운영자 동작이 없다(정기결제 Task 11 이 더함).
+//  운영자 앱(정기결제 Task 11 — /bakje/ops/?mock=ops-subs · ?mock=ops-subs-0): 서버 v7 운영자 동작 답 모양·글 그대로
+//   ops-orders(확인할 것·지난 신청 — 🔁 회차 신청 포함) · ops-subs(counts·subs) · ops-sub-cancel · ops-sub-now · ops-confirm · ops-reject · ops-billing · push-list
+//   · ops-subs = 자동 갱신 넷(오늘 결제 · 실패 중 · 🧪 테스트 · 1년) · ops-subs-0 = 켜진 것 없음 · mock_busy=1 이면 끄기·지금으로가 409(결제 중)
+//   · 로그인: 아무 아이디·비밀번호 → 운영자(info.admin 은 운영자 앱에서만 true) · 시험용 window.__bjOps = 운영자 가짜 장부(이 페이지 메모리에만)
+//   · 닉네임·입금자명·카드 이름은 모두 지어낸 것(달무리·밤톨·먼치·초코칩 · 달빛카드·별빛카드·구름카드)
 (() => {
   const SB = 'https://aksegkhhugqvvaidgvro.supabase.co';
   const q = new URLSearchParams(location.search);
@@ -107,6 +111,33 @@
     nick: st.me.nickname, until_to: null, newAlbum: null, pay, payAt: null, sub: null, subCycle: null });
   // 지어낸 앨범(먼치) — 글은 없음(실제 사진을 쓰지 않음)
   const feed = () => ({ album: { id: q.get('album') || 'munchi', name: '먼치 추억앨범' }, profile: { name: '먼치', bio: '미리 보기용 지어낸 앨범이에요.' }, posts: [], snapAt: now });
+  // 운영자 가짜 장부(종류가 바뀌면 새로): 자동 갱신(서버 bj_subs 에서 운영자 화면에 주는 칸 + 닉네임) · 기다림·지난 신청(orderOut 모양) · 계좌·가격
+  //  하루 넘은 때는 한국 날짜에 붙인 시각(사진을 다시 찍어도 같은 글 — when() 이 날짜·시각으로 보여 줌)
+  const HOUR = 3600000;
+  const opsOrder = (x) => ({ id: 'o' + rid(), plan: 'munchkin', months: 1, amount: 3000, payer: '', album: null, state: 'paid', created: x.done || now, sent: null, done: null, nick: '', until_to: null,
+    newAlbum: null, pay: 'card', payAt: x.pay === 'bank' ? null : x.done ?? null, sub: null, subCycle: null, ...x });
+  const opsSeed = () => ({
+    kind,
+    subs: kind === 'ops-subs-0' ? [] : [
+      { id: 'sdalmuri0001', nick: '달무리', plan: 'munchkin', months: 1, amount: 3000, state: 'active', nextAt: kstDay(now) + 10 * HOUR, tries: 0, testOnly: false, cardLabel: '달빛카드 ****5678', cycle: 2, created: now - 60 * DAY },
+      { id: 'sbamtol00002', nick: '밤톨', plan: 'bundle', months: 1, amount: 5000, state: 'failing', nextAt: retryAtOf(now), tries: 1, testOnly: false, cardLabel: '별빛카드 ****4321', cycle: 1, created: now - 27 * DAY, lastError: 'card' },
+      { id: 'smunchi00003', nick: '먼치', plan: 'album', months: 1, amount: 3000, state: 'active', nextAt: kstDay(now) + 9 * DAY + 10 * HOUR, tries: 0, testOnly: true, cardLabel: '달빛카드 ****5678', cycle: 1, created: now - 20 * 60000 },
+      { id: 'schoco000004', nick: '초코칩', plan: 'bundle', months: 12, amount: 50000, state: 'active', nextAt: kstDay(now) + 200 * DAY + 10 * HOUR, tries: 0, testOnly: false, cardLabel: '구름카드 ****1357', cycle: 0, created: now - 5 * HOUR }],
+    waiting: [
+      opsOrder({ nick: '먼치', payer: '먼치0812', pay: 'bank', state: 'pending', created: now - 40 * 60000, sent: now - 10 * 60000 }),
+      opsOrder({ nick: '밤톨', payer: '밤톨3091', pay: 'bank', state: 'pending', plan: 'album', months: 12, amount: 30000, created: now - 2 * HOUR })],
+    recent: [
+      opsOrder({ nick: '먼치', plan: 'album', state: 'test', done: now - 20 * 60000, sub: 'smunchi00003', subCycle: 1 }),
+      opsOrder({ nick: '초코칩', payer: '초코칩0420', pay: 'bank', plan: 'bundle', months: 12, amount: 50000, done: now - 5 * HOUR }),
+      opsOrder({ nick: '밤톨', payer: '밤톨3091', pay: 'bank', state: 'rejected', done: kstDay(now) - 2 * DAY + 15 * HOUR + 12 * 60000 }),
+      opsOrder({ nick: '밤톨', plan: 'bundle', amount: 5000, done: kstDay(now) - 27 * DAY + 21 * HOUR + 30 * 60000, sub: 'sbamtol00002', subCycle: 1 }),
+      opsOrder({ nick: '달무리', done: kstDay(now) - 29 * DAY + 10 * HOUR + 2 * 60000, sub: 'sdalmuri0001', subCycle: 2 }),
+      opsOrder({ nick: '초코칩', plan: 'album', done: kstDay(now) - 40 * DAY + 20 * HOUR + 45 * 60000 })],
+    billing: { bank: '토스뱅크', number: '1000-0000-0000', holder: '뉴비랩', prices: PRICE, year: YEAR, albumOpen: true },
+    devices: [{ id: 'pabcdefghijk', label: 'iPhone · 2026.11.20 연결', created: now - 4 * DAY, ok: now - 3 * HOUR }]
+  });
+  if (OPS && (!st.ops || st.ops.kind !== kind)) st.ops = opsSeed();
+  window.__bjOps = st.ops;
 
   const real = window.fetch.bind(window);
   window.fetch = async (url, init = {}) => {
@@ -141,7 +172,7 @@
       switch (b.action) {
         case 'info': return reply({ ok: true, open: true, albumOpen: true, munchkinFrom: Date.parse('2026-11-23T00:00:00+09:00'), munchkinPaidFrom: PAID_FROM, now: Date.now(),
           bank: { bank: '토스뱅크', number: '1000-0000-0000', holder: '뉴비랩' }, prices: PRICE, year: YEAR, months: [1, 12], addons: {}, ents: entsNow(), owns: st.owns, albums: [],
-          orders: st.orders, admin: false, card: { ...card, sub: subCard }, subs: st.subs.map(subOut) });
+          orders: st.orders, admin: OPS, card: { ...card, sub: subCard }, subs: st.subs.map(subOut) });
         case 'order': { const o = newOrder(b, 'bank'); st.orders.unshift(o); save(); return reply({ ok: true, order: o, bank: {} }); }
         case 'card-start': {
           if (!card.canPay) return reply({ ok: false, error: CARD_CLOSED }, 403);
@@ -236,6 +267,44 @@
           if (['ready', 'active', 'failing'].includes(s.state)) Object.assign(s, { state: 'canceled', canceled: Date.now(), nextAt: null });
           save(); return reply({ ok: true, sub: subOut(s) });
         }
+      }
+      // ── 운영자(서버 v7 — 운영자 앱에서만) ──
+      if (!OPS) return reply({ ok: false, error: '미리 보기에서 안 되는 요청' }, 400);   // 앨범 쪽은 Task 10 그대로
+      const ops = st.ops;
+      const busy = () => sessionStorage.getItem('mock_busy') === '1';
+      switch (b.action) {
+        case 'ops-orders': return reply({ ok: true, waiting: ops.waiting, recent: ops.recent, billing: ops.billing });
+        case 'ops-subs': {   // 켜진 것(active·failing) next_at 오름차순 · today·tomorrow = 한국 날짜
+          const on = ops.subs.filter((s) => s.state === 'active' || s.state === 'failing').sort((x, y) => (x.nextAt ?? Infinity) - (y.nextAt ?? Infinity));
+          const today = kstDay(Date.now()), days = on.filter((s) => s.nextAt != null).map((s) => kstDay(s.nextAt));
+          return reply({ ok: true, counts: { on: on.length, failing: on.filter((s) => s.state === 'failing').length, today: days.filter((d) => d === today).length, tomorrow: days.filter((d) => d === today + DAY).length },
+            subs: on.map((s) => ({ id: s.id, nick: s.nick, plan: s.plan, months: s.months, charge: subOut(s).charge, state: s.state, nextAt: s.nextAt ?? null, tries: s.tries || 0, testOnly: s.testOnly === true, cardLabel: s.cardLabel || '', cycle: s.cycle || 0 })) });
+        }
+        case 'ops-sub-cancel': {
+          const s = ops.subs.find((x) => x.id === b.id);
+          if (!s) return reply({ ok: false, error: SUB_NOT_FOUND }, 404);
+          if (busy()) return reply({ ok: false, error: SUB_BUSY }, 409);
+          if (['ready', 'active', 'failing'].includes(s.state)) Object.assign(s, { state: 'canceled', canceled: Date.now(), nextAt: null });
+          save(); return reply({ ok: true, sub: subOut(s) });
+        }
+        case 'ops-sub-now': {
+          const s = ops.subs.find((x) => x.id === b.id);
+          if (!s) return reply({ ok: false, error: SUB_NOT_FOUND }, 404);
+          if (s.testOnly !== true) return reply({ ok: false, error: '테스트 구독만 할 수 있어요.' }, 400);
+          if (s.state !== 'active' && s.state !== 'failing') return reply({ ok: false, error: '켜져 있는 자동 갱신만 할 수 있어요.' }, 409);
+          if (busy()) return reply({ ok: false, error: SUB_BUSY }, 409);
+          s.nextAt = Date.now(); save(); return reply({ ok: true, sub: subOut(s) });
+        }
+        case 'ops-confirm': case 'ops-reject': {
+          const i = ops.waiting.findIndex((x) => x.id === b.id);
+          if (i < 0) return reply({ ok: false, error: b.action === 'ops-confirm' ? '확인할 신청을 찾을 수 없어요(이미 처리했을 수 있어요).' : '신청을 찾을 수 없어요.' }, 404);
+          const [o] = ops.waiting.splice(i, 1);
+          Object.assign(o, { state: b.action === 'ops-confirm' ? 'paid' : 'rejected', done: Date.now() });
+          ops.recent.unshift(o); save();
+          return reply({ ok: true, order: o, ...(b.action === 'ops-confirm' ? { until: { [o.plan === 'album' ? 'album' : 'munchkin']: Date.now() + o.months * 30 * DAY } } : {}) });
+        }
+        case 'ops-billing': ops.billing = { ...ops.billing, bank: b.bank, number: b.number, holder: b.holder, prices: b.prices, year: b.year }; save(); return reply({ ok: true, billing: ops.billing });
+        case 'push-list': return reply({ ok: true, devices: ops.devices });
       }
       return reply({ ok: false, error: '미리 보기에서 안 되는 요청' }, 400);
     }
