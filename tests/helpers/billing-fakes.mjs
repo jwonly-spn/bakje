@@ -1,7 +1,8 @@
 // 함수 bakje-billing 시험 도우미 — 가짜 DB · 가짜 포트원·디스코드 · 함수 불러오기. tests/*.test.mjs 가 같이 쓴다(자동 갱신 과제 2~6·14·15 의 약속 — 이름·모양을 바꾸면 그 시험이 같이 바뀐다).
 // index.ts 의 "시험이 따로 읽는 곳"만 잘라(타입은 node 의 stripTypeScriptTypes 로 지움) 돌린다. 이름·계좌·키·카드·결제자는 모두 지어낸 시험 값이에요(진짜 비밀 값 아님).
 // 가짜 DB 는 schema.sql 규칙을 흉내 낸다: 기본 키·부분 유일 색인 → 23505 · check → 23514 · not null → 23502 · 외래 키 → 23503(지우면 on delete set null)
-//  · 모르는 칸 → 넣기 PGRST204, 읽기·거르기 42703 · select('a,b') 는 그 칸만(* 와 빈 것은 전부) · 한 문장은 한꺼번에(하나라도 걸리면 아무것도 안 바뀜).
+//  · 모르는 칸 → 넣기 PGRST204, 읽기·거르기 42703 · select('a,b') 는 그 칸만(* 와 빈 것은 전부) · 한 문장은 한꺼번에(하나라도 걸리면 아무것도 안 바뀜)
+//  · 정수 칸(INT_COLS)에 소수·글자 → 22P02 · int 범위 밖 → 22003.
 //  칸 목록·기본값·not null 이 SQL 과 같은지는 tests/bakje-subs-sql.test.mjs 가 본다.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -15,9 +16,18 @@ import { stripTypeScriptTypes } from 'node:module';
 export const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'supabase', 'functions', 'bakje-billing', 'index.ts');
 export const SOURCE = fs.readFileSync(SRC, 'utf8');
 const START = '// ==== 시험이 따로 읽는 곳 시작 ====', END = '// ==== 시험이 따로 읽는 곳 끝 ====';
-const PART = SOURCE.indexOf(START) >= 0 ? SOURCE.slice(SOURCE.indexOf(START), SOURCE.indexOf(END)) : '';
-assert.ok(PART.length > 1000, '시험할 곳을 찾지 못했어요');
-const CODE = stripTypeScriptTypes(PART);
+// 시작 표시부터 끝 표시 앞까지. 표시가 하나라도 없거나 두 번이거나 차례가 틀리면 바로 멈춘다(끝 표시가 없을 때 파일 거의 전체를 읽던 것 — Task 1 검토 Minor 3)
+export function partOf(source) {
+  const a = source.indexOf(START), z = source.indexOf(END);
+  assert.ok(a >= 0, '시험할 곳 시작 표시가 없어요: ' + START);
+  assert.ok(z >= 0, '시험할 곳 끝 표시가 없어요: ' + END);
+  assert.ok(source.indexOf(START, a + 1) < 0 && source.indexOf(END, z + 1) < 0, '시험할 곳 표시가 두 번 있어요');
+  assert.ok(a < z, '시험할 곳 표시 차례가 틀려요(끝 표시가 시작보다 앞)');
+  const part = source.slice(a, z);
+  assert.ok(part.length > 1000, '시험할 곳이 너무 짧아요');
+  return part;
+}
+const CODE = stripTypeScriptTypes(partOf(SOURCE));
 const compiled = new Map();
 // loadBilling(['nextAtOf', …]) → { makeHandler, nextAtOf, … } — 부를 때마다 모듈을 새로 만든다(모듈 안 값 — vapid·envOf 등 — 이 시험끼리 섞이지 않게).
 //  console 칸을 주면 함수 안의 console.log/error 가 그리로 간다(setupBilling 은 logs 에 모음). 없으면 진짜 console.
@@ -71,11 +81,11 @@ export const payment = (o, over = {}) => ({
 });
 // 포트원 V2 GET /billing-keys/{billingKey} 답(발급된 빌링키). 기본은 정기결제 LIVE 채널 · issueId 없음(사전 점검 S1 — 필요하면 over 로) · 결제하는 분 PAYER.
 //  응답 customer 는 name 이 글(요청의 { full } 과 다름). 가짜 포트원에 넣기: net.keys[k.billingKey] = k
-let keySeq = 0;
+//  번호는 부를 때마다 새 무작위 글(차례 번호가 아님 — 어느 시험을 먼저 돌려도 같은 뜻, setupBilling 앞뒤에 만든 것끼리도 겹치지 않음: Task 1 검토 Minor 6). 시험은 k.billingKey 를 쓴다.
+const freshId = () => crypto.randomBytes(6).toString('hex');
 export function billingKey(over = {}) {
-  const n = String(++keySeq).padStart(4, '0');
   return {
-    status: 'ISSUED', billingKey: 'billing-key-test-' + n, merchantId: 'merchant-test', storeId: STORE,
+    status: 'ISSUED', billingKey: 'billing-key-test-' + freshId(), merchantId: 'merchant-test', storeId: STORE,
     methods: [{ type: 'BillingKeyPaymentMethodCard', card: { publisher: 'MUNCHI', issuer: 'MUNCHI', brand: 'LOCAL', type: 'CREDIT', ownerType: 'PERSONAL', bin: '00000000', name: '먼치카드', number: '00000000****1234' } }],
     channels: [{ ...BILL_LIVE_CHANNEL }],
     customer: { name: PAYER.name, phoneNumber: PAYER.phone, email: PAYER.email },
@@ -105,6 +115,12 @@ export const DEFAULTS = {
   // 마이그레이션 bakje_card_pay · bakje_subs 뒤의 bj_orders
   bj_orders: { member: null, nick: '', album: null, state: 'pending', sent: null, done: null, note: '', until_to: null, want_host: null, want_label: null, want_name: null,
     pay: 'bank', pay_id: null, pay_at: null, pay_channel: null, test_only: false, sub: null, sub_cycle: null }
+};
+// 정수 칸(int = 32비트 · bigint) — 진짜 DB 처럼: 소수·글자·참거짓 → 22P02 · 숫자 글('12') → 수 · int 범위 밖 → 22003 · NaN·Infinity → null(supabase-js 가 JSON 으로 보냄)
+//  (Task 1 검토 Minor 1). SQL 과 같은지는 tests/bakje-subs-sql.test.mjs 가 본다.
+export const INT_COLS = {
+  bj_subs: { months: 'int', amount: 'int', cycle: 'int', next_at: 'bigint', tries: 'int', lock_at: 'bigint', notice_at: 'bigint', agreed_at: 'bigint', created: 'bigint', canceled: 'bigint' },
+  bj_orders: { months: 'int', amount: 'int', created: 'bigint', sent: 'bigint', done: 'bigint', until_to: 'bigint', pay_at: 'bigint', sub_cycle: 'int' }
 };
 export const NOT_NULL = {
   bj_subs: ['id', 'plan', 'months', 'amount', 'state', 'key_gone', 'card_label', 'test_only', 'cycle', 'tries', 'last_error', 'agreed_ver', 'created'],
@@ -137,6 +153,20 @@ export const FKS = [
   { table: 'bj_subs', col: 'album', ref: 'bj_albums' }
 ];
 const pg = (code, message) => ({ code, message, details: null, hint: null });
+// 보낸 값 v(이미 복사본)의 정수 칸을 진짜 DB 가 받는 값으로 바꾼다 — 받을 수 없으면 오류(INT_COLS 위 설명)
+const INT_MAX = 2147483647;
+function toInts(name, v) {
+  for (const [c, t] of Object.entries(INT_COLS[name] || {})) {
+    if (!(c in v) || v[c] === null) continue;
+    let x = v[c];
+    if (typeof x === 'number' && !Number.isFinite(x)) { v[c] = null; continue; }
+    if (typeof x === 'string' && /^\s*-?\d+\s*$/.test(x)) x = Number(x);
+    if (typeof x !== 'number' || !Number.isInteger(x)) return pg('22P02', `invalid input syntax for type ${t === 'int' ? 'integer' : 'bigint'}: "${String(v[c])}"`);
+    if (t === 'int' && (x > INT_MAX || x < -INT_MAX - 1)) return pg('22003', 'integer out of range');
+    v[c] = x;
+  }
+  return null;
+}
 const cmp = (op, a, b) => a != null && (op === 'eq' ? a === b : op === 'neq' ? a !== b : op === 'lt' ? a < b : op === 'lte' ? a <= b : op === 'gt' ? a > b : a >= b);
 const lit = (v) => (v !== '' && Number.isFinite(Number(v)) ? Number(v) : v);
 const listOf = (vs) => (Array.isArray(vs) ? vs : String(vs).replace(/^\(|\)$/g, '').split(',').map((x) => lit(x.trim().replace(/^"|"$/g, ''))));
@@ -183,7 +213,12 @@ export function fakeDb(seed = {}) {
       const rows = tbl(name);
       if (st.op === 'insert' || st.op === 'upsert') {
         const vals = (Array.isArray(st.vals) ? st.vals : [st.vals]).map((v) => clean(clone(v)));
-        for (const v of vals) { const u = unknown(name, Object.keys(v)); if (u) return { data: null, error: pg('PGRST204', `Could not find the '${u}' column of '${name}' in the schema cache`) }; }
+        for (const v of vals) {
+          const u = unknown(name, Object.keys(v));
+          if (u) return { data: null, error: pg('PGRST204', `Could not find the '${u}' column of '${name}' in the schema cache`) };
+          const bad = toInts(name, v);
+          if (bad) return { data: null, error: bad };
+        }
         const target = st.opts.onConflict ? st.opts.onConflict.split(',').map((c) => c.trim()) : pk(name);
         const after = rows.slice(), items = [], plan = [];
         for (const v of vals) {
@@ -210,6 +245,8 @@ export function fakeDb(seed = {}) {
         const v = clean(clone(st.vals));
         const u = unknown(name, Object.keys(v));
         if (u) return { data: null, error: pg('PGRST204', `Could not find the '${u}' column of '${name}' in the schema cache`) };
+        const bad = toInts(name, v);
+        if (bad) return { data: null, error: bad };
         const hit = rows.filter(keep);
         const after = rows.map((r) => (hit.includes(r) ? { ...r, ...v } : r));
         const items = after.filter((r, i) => hit.includes(rows[i])).map((row) => ({ row, fk: Object.keys(v) }));
@@ -393,12 +430,11 @@ export function renewRequest(key = RENEW_KEY) {
 }
 // 포트원 웹훅(Standard Webhooks): 본문 { type, timestamp, data: { storeId, ...data } } · 머리말 webhook-id·webhook-timestamp(초)·webhook-signature(v1,<base64 HMAC-SHA256>)
 //  서명 글 = `${id}.${timestamp}.${본문}`, 열쇠 = secret 의 whsec_ 뒤를 base64 로 푼 것.
-//  id: 그 webhook-id(같은 id 로 여러 번 = 포트원 재시도) — 없으면 부를 때마다 새 번호 · secret: 서명 열쇠(기본 WEBHOOK_SECRET) · at: 서명 시각(ms, 기본 now)
+//  id: 그 webhook-id(같은 id 로 여러 번 = 포트원 재시도) — 없으면 부를 때마다 새 무작위 번호(차례 번호 아님 — Minor 6) · secret: 서명 열쇠(기본 WEBHOOK_SECRET) · at: 서명 시각(ms, 기본 now)
 //  tamper: 서명한 뒤 본문을 바꿈(true = data 에 칸 하나 더함, 함수 = 그 함수가 바꾼 글) · raw: 본문 글 그대로(서명은 그 글로) · bare: webhook 머리말 없음
-let hookSeq = 0;
 export function webhookRequest(type, data = {}, { id, secret = WEBHOOK_SECRET, at, tamper, raw, bare, now = Date.now() } = {}) {
   const when = at ?? now;
-  const msgId = id ?? 'msg_test_' + String(++hookSeq).padStart(6, '0');
+  const msgId = id ?? 'msg_test_' + freshId();
   const ts = Math.floor(when / 1000);
   const text = raw ?? JSON.stringify({ type, timestamp: new Date(when).toISOString(), data: { storeId: STORE, ...data } });
   const sig = 'v1,' + crypto.createHmac('sha256', Buffer.from(String(secret).replace(/^whsec_/, ''), 'base64')).update(`${msgId}.${ts}.${text}`).digest('base64');

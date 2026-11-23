@@ -32,6 +32,13 @@
 //     · 금액이 다른 결제가 들어온 신청은 취소할 수 있고 운영자 지난 신청에도 보임 · card-done 1시간 300번(album-name 과 같은 값)
 //     · returnUrl 은 bakje siteOf 와 같은 판단(먼치킨.com·www + bj_hosts) · 봇 waiting·ops-reject 는 계좌이체 신청만
 //  표: 마이그레이션 bakje_card_pay(bj_orders pay·pay_id·pay_at·pay_channel·test_only, state 'test') — 이 함수보다 먼저 적용한다.
+// v7(2026-11-23, 사용자 11/23 "추천대로 해" — 카드 자동 갱신, 기획/정기결제-20261123): 표 bj_subs + bj_orders sub·sub_cycle(마이그레이션 bakje_subs — 이 함수보다 먼저 적용).
+//  ① 바탕: card 설정에 subOn(off|testers|all — 자동 갱신 단추 누구에게) · billChannelKey(정기결제 채널 키, 비밀 아님) → info.card.sub {show, canPay, channelKey, agreeVer}
+//     · info.subs(내 자동 갱신 — bj_subs 는 늘 SUB_COLS 칸만 읽음) · munchkin-pass renew {on, nextAt, amount, failing} | null · orderOut sub·subCycle
+//     · 날짜: 다음 결제 = 끝나기 3일 전 그 한국 날짜 오전 10시(nextAtOf) · 실패 뒤 = 다음 날 오전 10시(retryAtOf) · 회차 금액 = min(동의한 금액, 지금 가격)(subCharge)
+//     · 빌링키·결제하는 분은 AES-GCM 으로 잠가 둔다(sealText/openText, 열쇠 = SHA-256(비밀 값 SUB_DATA_KEY)).
+//     · 구독 신청(bj_orders.sub 가 있음)은 서버만 다룬다 — card-done·cancel 은 찾지 않고, info 다시 확인·card-start 다시 쓰기·정리·기다리는 신청 3개 셈에서 빠진다.
+//  bj_subs.billing_key·customer(잠근 글)·key_hash 는 답·console 기록·운영자 알림·오류 글 어디에도 넣지 않는다.
 // 주의: MCP 로 올릴 때 백슬래시-u 글자 표기가 풀려 버리므로 이 파일에는 그런 표기를 쓰지 않는다.
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
@@ -229,8 +236,10 @@ async function entsFull(member: string) {
 }
 // newAlbum: 새 추억앨범 신청이면 {label(주소 이름), name(앨범 이름), host(퓨니코드)} — 확인되면 album 에 새 앨범 번호가 들어간다
 // pay(v6) = 'bank'(계좌이체) | 'card'(카드) · payAt = 카드 결제가 끝난 때 · state 'test' = 테스트 결제(실제 결제 아님 — 이용권 없음)
+// sub·subCycle(v7) = 자동 갱신 회차 신청이면 그 구독 번호·회차(아니면 null)
 const orderOut = (o: any) => ({ id: o.id, plan: o.plan, months: o.months, amount: o.amount, payer: o.payer, album: o.album, state: o.state, created: o.created, sent: o.sent ?? null, done: o.done ?? null, nick: o.nick, until_to: o.until_to ?? null,
-  newAlbum: o.want_host ? { label: o.want_label || '', name: o.want_name || '', host: o.want_host } : null, pay: o.pay === 'card' ? 'card' : 'bank', payAt: o.pay_at ?? null });
+  newAlbum: o.want_host ? { label: o.want_label || '', name: o.want_name || '', host: o.want_host } : null, pay: o.pay === 'card' ? 'card' : 'bank', payAt: o.pay_at ?? null,
+  sub: o.sub ?? null, subCycle: o.sub_cycle ?? null });
 const periodText = (o: any) => (o.months ? `${o.months === 12 ? '1년' : o.months + '개월'}` : `${new Date(Number(o.until_to) + 9 * 3600000).toISOString().slice(0, 10)}까지`);
 const won = (n: number) => n.toLocaleString('ko-KR') + '원';
 async function notifyOps(text: string, title: string, body: string) {
@@ -388,7 +397,8 @@ async function buildOrder(b: any, me: any, now: number, c: any, pay = 'bank', te
     }
   }
   if (pay === 'card') {
-    const mine: any[] = await q(db.from('bj_orders').select('*').eq('member', me.id).eq('state', 'pending').eq('pay', 'card'));
+    // 자동 갱신 회차 신청(sub 있음 — v7)은 서버만 다룬다: 다시 쓰지도 정리하지도 않는다
+    const mine: any[] = await q(db.from('bj_orders').select('*').eq('member', me.id).eq('state', 'pending').eq('pay', 'card').is('sub', null));
     const same = mine.find((o) => !o.pay_channel && o.plan === plan && o.months === months && (o.album ?? null) === album && (o.want_host ?? null) === (want?.host ?? null)
       && o.amount === amount && (o.until_to ?? null) === untilTo && o.test_only === testOnly);
     // 결제창을 닫아 버린 다른 내용의 카드 신청(돈이 들어온 적 없음)은 포트원에 물어 결제 없음(404)·READY 면 취소로 정리 — 기다리는 신청 한도에 막히지 않게(고침 2)
@@ -401,7 +411,7 @@ async function buildOrder(b: any, me: any, now: number, c: any, pay = 'bank', te
     }
   }
   if (!await hit('bjod:' + me.id, 3600, 10)) throw fail(429, '신청을 너무 자주 했어요. 조금 뒤에 다시 해 주세요.');
-  const waiting: any = await q(db.from('bj_orders').select('id').eq('member', me.id).eq('state', 'pending'));
+  const waiting: any = await q(db.from('bj_orders').select('id').eq('member', me.id).eq('state', 'pending').is('sub', null));   // 자동 갱신 회차 신청은 셈에서 빠진다(v7)
   if (waiting.length >= 3) throw fail(409, '확인을 기다리는 신청이 있어요. 그 신청을 마치거나 취소한 뒤 다시 해 주세요.');
   const payer = ((me.nickname || 'DJ').replace(/\s+/g, '').slice(0, 6)) + digits4();
   const id = 'o' + rid(11);
@@ -466,18 +476,33 @@ async function cardCfg() {
     on: v.on === 'testers' || v.on === 'all' ? v.on : 'off',
     mode: v.mode === 'live' ? 'live' : 'test',
     channelKey: line(v.channelKey, 200),
-    testers: Array.isArray(v.testers) ? v.testers.filter((x: unknown) => typeof x === 'string').map((x: string) => x.trim().toLowerCase()) : []
+    testers: Array.isArray(v.testers) ? v.testers.filter((x: unknown) => typeof x === 'string').map((x: string) => x.trim().toLowerCase()) : [],
+    // 자동 갱신(v7): 단추 누구에게(off|testers|all — 마이그레이션 bakje_subs 가 "off" 로 넣음) · 정기결제 채널 키(비밀 아님 — 카드 등록 창에 넘김)
+    subOn: v.subOn === 'testers' || v.subOn === 'all' ? v.subOn : 'off',
+    billChannelKey: line(v.billChannelKey, 200)
   };
 }
+// 테스트 결제를 해 보는 사람: 운영자 또는 card.testers 의 로그인 아이디(카드 1회·자동 갱신이 같이 씀)
+const testerOf = (cc: any, me: any) => Boolean(me) && (me.is_admin === true || (typeof me.login_id === 'string' && cc.testers.includes(me.login_id)));
 // 카드 단추(변경-1123 4번): show = on 이 off 가 아님(모두에게 보임) · canPay = 실제로 결제창을 열 수 있음
 //  (채널 키·상점 아이디가 있고, mode live 거나 — test 동안은 — testers·운영자). show 가 거짓이면 키는 빈 글. me 가 없으면(로그인 안 함) 결제 못 함·키 빈 글.
 function cardFor(cc: any, me: any) {
   const storeId = env('PORTONE_STORE_ID');
   const show = cc.on !== 'off';
-  const tester = Boolean(me) && (me.is_admin === true || (typeof me.login_id === 'string' && cc.testers.includes(me.login_id)));
+  const tester = testerOf(cc, me);
   const canPay = show && Boolean(me) && Boolean(cc.channelKey && storeId) && (cc.mode === 'live' || tester);
   const keys = show && Boolean(me);
   return { show, canPay, mode: cc.mode, storeId: keys ? storeId : '', channelKey: keys ? cc.channelKey : '' };
+}
+// 자동 갱신 단추(v7 — info.card.sub): show = subOn all 이거나 (testers 이고 테스트 결제를 해 보는 사람)
+//  · canPay = show + 로그인 + 정기결제 채널 키·상점 아이디 + (mode live 거나 — test 동안은 — 테스트 결제를 해 보는 사람) · show 가 거짓이면 채널 키는 빈 글
+//  · agreeVer = 지금 동의 글 판(화면이 sub-start 에 함께 보냄 — 설계안 6-1)
+function subFor(cc: any, me: any) {
+  const storeId = env('PORTONE_STORE_ID');
+  const tester = testerOf(cc, me);
+  const show = cc.subOn === 'all' || (cc.subOn === 'testers' && tester);
+  const canPay = show && Boolean(me) && Boolean(cc.billChannelKey && storeId) && (cc.mode === 'live' || tester);
+  return { show, canPay, channelKey: show ? cc.billChannelKey : '', agreeVer: SUB_AGREE_VER };
 }
 // 결제창에서 돌아올 주소(변경-1123 6번, 휴대폰 결제): 화면이 보낸 returnUrl 은 https 이고 주소가 먼치킨.com·www.먼치킨.com 이거나
 //  추억앨범 주소(bj_hosts)일 때만 쓴다 — bakje siteOf(CENTER + bj_hosts)와 같은 판단(고침 5). 아니면 먼치킨.com/album. 그 주소에 ?pay=<신청 번호>(포트원이 paymentId·code·message 를 덧붙임).
@@ -628,12 +653,12 @@ async function dropIfUnpaid(o: any, now: number, got?: any) {
 // 카드 신청 다시 확인(info — 결제창을 닫아 버린 경우): 만든 지 1분 지난 것·최대 3개. 못 물어도 info 는 그대로 된다.
 //  기다림: 결제 없음(404) → 정리 · READY 는 그대로(결제창이 열려 있을 수 있음 — 다른 탭이 결제 중인 신청을 지우지 않게, READY 정리는 card-start 때만)
 //   · 그 밖 → 마무리(finishCard) / 취소·거절(pay_channel 비어 있음): 뒤늦은 결제가 있나 한 번(lateCard).
-//  pay_channel 이 채워진 것(결제를 봤거나 'NONE' 으로 정리·확인한 것)은 다시 묻지 않는다.
+//  pay_channel 이 채워진 것(결제를 봤거나 'NONE' 으로 정리·확인한 것)은 다시 묻지 않는다. 자동 갱신 회차 신청(sub 있음 — v7)은 서버만 다뤄서 묻지 않는다.
 async function recheckCards(member: string, now: number) {
   if (!env('PORTONE_API_SECRET')) return;
   try {
     const rows: any[] = await q(db.from('bj_orders').select('*').eq('member', member).in('state', ['pending', 'canceled', 'rejected']).eq('pay', 'card').is('pay_channel', null)
-      .lt('created', now - CARD_RECHECK_AFTER).order('created', { ascending: false }).limit(3));
+      .is('sub', null).lt('created', now - CARD_RECHECK_AFTER).order('created', { ascending: false }).limit(3));
     await Promise.all(rows.map(async (o) => {
       try {
         if (o.state !== 'pending') { await lateCard(o, now); return; }
@@ -643,6 +668,66 @@ async function recheckCards(member: string, now: number) {
       } catch (e) { if (!(e instanceof Fail)) console.error('카드 다시 확인', e); }
     }));
   } catch (e) { if (!(e instanceof Fail)) console.error('카드 다시 확인', e); }
+}
+
+// ── 자동 갱신 바탕(v7 — 카드 정기결제, 기획/정기결제-20261123 설계안 3·4·6·7장 + 사용자 결정 11/23) ──
+// 숫자는 모두 설계안 것: 끝나기 3일 전 그날 오전 10시(한국) 첫 시도 · 실패 뒤 다음 날 오전 10시 · 3번 다 안 되면 멈춤 · 결제 7일 전 알림
+//  · 잠금 15분 · 카드 등록 전(ready) 하루 · 한 번에 25건.
+const SUB_PLANS = ['munchkin', 'album', 'bundle'];   // 자동 갱신 이용권(더하기 add-* 는 빼기) × 1·12개월(MONTHS)
+const SUB_AGREE_VER = 'sub-1';                         // 동의 글 판
+const RENEW_BEFORE = 3 * DAY, RENEW_HOUR = 10, RENEW_TRIES = 3, NOTICE_BEFORE = 7 * DAY;
+const LOCK_STALE = 15 * 60000, READY_TTL = DAY, RENEW_BATCH = 25;
+// bj_subs 를 답에 쓰려고 읽을 때는 늘 이 칸만 — 잠근 빌링키(billing_key)·잠근 결제하는 분(customer)·빌링키 해시(key_hash)는 빠진다
+const SUB_COLS = 'id,member,plan,months,amount,album,state,key_gone,issue_id,card_label,channel,test_only,cycle,next_at,tries,lock_at,notice_at,last_error,agreed_at,agreed_ver,created,canceled';
+const SUB_ERRORS = ['', 'card', 'customer', 'price', 'album', 'key', 'account'];   // last_error 로 화면에 보이는 글(그 밖은 빈 글)
+const HOUR_MS = 3600000, KST_MS = 9 * HOUR_MS;   // 한국 시각 = UTC + 9시간(서머타임 없음)
+// 그 한국 날짜 0시
+const kstDayStart = (ms: number) => Math.floor((ms + KST_MS) / DAY) * DAY - KST_MS;
+// 다음 결제 = 끝나기 3일 전 그 한국 날짜 오전 10시(예: 1/31 0시 끝 → 1/28 10시)
+const nextAtOf = (end: number) => kstDayStart(end - RENEW_BEFORE) + RENEW_HOUR * HOUR_MS;
+// 실패 뒤 다시 = 다음 한국 날짜 오전 10시
+const retryAtOf = (now: number) => kstDayStart(now) + DAY + RENEW_HOUR * HOUR_MS;
+// 그 이용권이 덮는 끝나는 날들: 제품마다 ents[제품](없으면 0) + (앨범 제품이고 albumPaid 가 있으면) 그 앨범 결제 끝나는 날
+//  ents 는 entsOf(표 그대로) · albumPaid 는 그 구독 앨범의 paid_until(없는 앨범이면 null) — grantOrder 가 늘리는 값과 같게(사전 점검 S10)
+function subEnds(plan: string, ents: Record<string, number>, albumPaid: number | null) {
+  const products = PLANS[plan].products;
+  const out = products.map((p) => Number(ents[p]) || 0);
+  if (products.includes('album') && albumPaid != null) out.push(Number(albumPaid) || 0);
+  return out;
+}
+// 지금 가장 먼저 끝나는 날
+const subEndOf = (plan: string, ents: Record<string, number>, albumPaid: number | null) => Math.min(...subEnds(plan, ents, albumPaid));
+// 지금 결제하면 가장 먼저 끝나는 날 — grantOrder 와 같은 셈(제품마다 max(지금, 끝, 1/1) + 개월 × 30일)
+const quoteEnd = (plan: string, months: number, ents: Record<string, number>, albumPaid: number | null, now: number) =>
+  Math.min(...subEnds(plan, ents, albumPaid).map((end) => Math.max(now, end, PAID_FROM) + months * MONTH_MS));
+// 회차 금액 = min(동의한 금액, 지금 가격) — 가격을 내리면 내린 값, 올리면 옛 값. 그 이용권이 준비 중(월 값 0 — buildOrder 와 같은 뜻)이면 0
+const subCharge = (sub: any, c: any) => (c.prices[sub.plan] > 0 ? Math.min(Number(sub.amount) || 0, priceOf(c, sub.plan, Number(sub.months))) : 0);
+// 화면에 주는 구독 — 비밀 칸 없음(SUB_COLS 로 읽은 줄)
+const subOut = (s: any, c: any) => ({
+  id: s.id, plan: s.plan, months: Number(s.months), amount: Number(s.amount), charge: subCharge(s, c), state: s.state,
+  nextAt: s.next_at == null ? null : Number(s.next_at), noticeAt: s.notice_at == null ? null : Number(s.notice_at), cardLabel: s.card_label || '',
+  tries: Number(s.tries) || 0, triesLeft: RENEW_TRIES - (Number(s.tries) || 0), cycle: Number(s.cycle) || 0, album: s.album ?? null, testOnly: s.test_only === true,
+  created: Number(s.created), canceled: s.canceled == null ? null : Number(s.canceled), lastError: SUB_ERRORS.includes(s.last_error) ? s.last_error : ''
+});
+// 잠근 글(빌링키·결제하는 분): AES-256-GCM, 열쇠 = SHA-256(비밀 값 SUB_DATA_KEY), 모양 v1.<iv 12바이트>.<암호글 + 확인 16바이트>(base64url)
+//  비밀 값이 없거나 풀 수 없으면 503 — 원래 글·열쇠는 기록에 남기지 않는다.
+async function subKey(use: 'encrypt' | 'decrypt') {
+  const raw = env('SUB_DATA_KEY');
+  if (!raw) { console.error('자동 갱신: 비밀 값 SUB_DATA_KEY 가 없어요'); throw fail(503, BROKEN); }
+  return crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', enc.encode(raw)), 'AES-GCM', false, [use]);
+}
+async function sealText(plain: string) {
+  const key = await subKey('encrypt');
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  return `v1.${b64u(iv)}.${b64u(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(plain)))}`;
+}
+const SEALED_RE = /^v1\.([-_A-Za-z0-9]{16})\.([-_A-Za-z0-9]{22,})$/;
+async function openText(sealed: string) {
+  const key = await subKey('decrypt');
+  const m = typeof sealed === 'string' ? SEALED_RE.exec(sealed) : null;
+  if (!m) { console.error('자동 갱신: 잠근 글 모양이 달라요'); throw fail(503, BROKEN); }
+  try { return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64u(m[1]) }, key, unb64u(m[2]))); }
+  catch { console.error('자동 갱신: 잠근 글을 풀지 못했어요(열쇠가 다르거나 글이 바뀜)'); throw fail(503, BROKEN); }
 }
 
 async function handle(req: Request, now: number) {
@@ -661,28 +746,34 @@ async function handle(req: Request, now: number) {
     // 내 이용권 화면: 계좌·가격·지금 이용 기간·내 신청 · 가진 앨범(albums, v4)
     case 'info': {
       await recheckCards(me.id, now);   // 결제창을 닫아 버린 카드 신청 마무리(v6)
-      const [c, cc, full, orders]: any = await Promise.all([cfg(), cardCfg(), entsFull(me.id),
-        q(db.from('bj_orders').select('*').eq('member', me.id).order('created', { ascending: false }).limit(20))]);
+      const [c, cc, full, orders, subs]: any = await Promise.all([cfg(), cardCfg(), entsFull(me.id),
+        q(db.from('bj_orders').select('*').eq('member', me.id).order('created', { ascending: false }).limit(20)),
+        q(db.from('bj_subs').select(SUB_COLS).eq('member', me.id).order('created', { ascending: false }).limit(20))]);   // 내 자동 갱신(v7 — 비밀 칸 없이)
       const { ents, albums } = full, owns = albums.map((a: any) => a.id);
       const addons = await addonsOf(c, me.id, ents, now);
       return { ok: true, open: open(c), bank: open(c) ? { bank: c.bank, number: c.number, holder: c.holder } : null, prices: c.prices, year: { munchkin: yearOf(c, 'munchkin'), album: yearOf(c, 'album'), bundle: yearOf(c, 'bundle') }, months: MONTHS, addons, ents, owns, albums, orders: orders.map(orderOut), admin: me.is_admin === true,
         // albumOpen: 새 추억앨범 신청을 받는지(아니면 베타 — 화면은 안내·미리 보기) · munchkinFrom: 먼치킨 이용권을 받기 시작하는 때(그 전엔 무료)
         // munchkinPaidFrom: 이용권이 있어야 먼치킨을 쓰는 때(그 전엔 무료 — v5)
         // card(v6): {show, canPay, mode, storeId, channelKey} — 카드 단추를 보일지 · 실제로 결제할 수 있는지 · now: 서버 시각(위 띠를 1/1 0시에 저절로 내리게)
-        albumOpen: c.albumOpen, munchkinFrom: ORDER_OPENED, munchkinPaidFrom: PAID_FROM, now, card: cardFor(cc, me) };
+        //  card.sub(v7): {show, canPay, channelKey, agreeVer} — 자동 갱신 단추 · subs(v7): 내 자동 갱신(subOut — created 내림차순 20개)
+        albumOpen: c.albumOpen, munchkinFrom: ORDER_OPENED, munchkinPaidFrom: PAID_FROM, now, card: { ...cardFor(cc, me), sub: subFor(cc, me) }, subs: subs.map((s: any) => subOut(s, c)) };
     }
-    // 먼치킨 이용권(v5): 로그인한 먼치킨 프로그램이 켤 때·방송마다 묻는다. 본인인증·신청 여부와 관계없이 답한다(가볍게 — 표 두 개만 본다).
+    // 먼치킨 이용권(v5): 로그인한 먼치킨 프로그램이 켤 때·방송마다 묻는다. 본인인증·신청 여부와 관계없이 답한다(가볍게 — 이용권·신청·자동 갱신 표만, 자동 갱신이 켜져 있으면 가격도).
     //  active = 지금 이용권 기간 안 · until = 끝나는 때(ms, 없으면 null) · kind = 마지막으로 확인된 먼치킨 신청이 먼치킨만이면 'munchkin', 추억앨범과 함께면 'bundle'
     //  waiting = 확인을 기다리는 먼치킨 신청 수 · sent = 그중 "입금했어요"를 누른 것이 있는가 · free = 아직 무료 기간 · now = 서버 시각(PC 시계가 틀렸을 때 앱이 맞춘다)
+    //  renew(v7) = 켜진 자동 갱신(active·failing)이 있으면 {on: true, nextAt, amount(회차 금액), failing} · 없으면 null — 봇 화면 표시용(막을지 판단에는 안 씀)
     case 'munchkin-pass': {
-      const [ents, paid, waiting]: any = await Promise.all([entsOf(me.id),
+      const [ents, paid, waiting, live]: any = await Promise.all([entsOf(me.id),
         q(db.from('bj_orders').select('plan').eq('member', me.id).eq('state', 'paid').in('plan', MUNCHKIN_PLANS).order('done', { ascending: false }).limit(1)),
-        q(db.from('bj_orders').select('sent').eq('member', me.id).eq('state', 'pending').eq('pay', 'bank').in('plan', MUNCHKIN_PLANS).limit(5))]);   // 확인을 기다리는 것은 계좌이체 신청만(v6)
+        q(db.from('bj_orders').select('sent').eq('member', me.id).eq('state', 'pending').eq('pay', 'bank').in('plan', MUNCHKIN_PLANS).limit(5)),   // 확인을 기다리는 것은 계좌이체 신청만(v6)
+        q(db.from('bj_subs').select(SUB_COLS).eq('member', me.id).in('state', ['active', 'failing']).limit(1))]);
+      const sub = live?.[0];
+      const renew = sub ? { on: true, nextAt: sub.next_at == null ? null : Number(sub.next_at), amount: subCharge(sub, await cfg()), failing: sub.state === 'failing' } : null;
       // 운영자 계정(bj_members.is_admin — needMember 가 이미 읽음)은 늘 이용권이 있다고 답한다(2026-11-23 Ruling: PC 쪽 운영자 판정을 서버로 옮김).
       //  끝나는 때는 bakje 가 받는 가장 먼 날(2100-12-31)과 같은 날 — 이용권 줄(bj_entitlements)은 만들지 않는다
       const until = me.is_admin === true ? ADMIN_UNTIL : Number(ents.munchkin) || 0, plan = paid?.[0]?.plan;
       return { ok: true, active: until > now, until: until || null, kind: until ? (plan && plan !== 'munchkin' ? 'bundle' : 'munchkin') : null,
-        from: PAID_FROM, now, free: now < PAID_FROM, waiting: waiting.length, sent: waiting.some((o: any) => Boolean(o.sent)) };
+        from: PAID_FROM, now, free: now < PAID_FROM, waiting: waiting.length, sent: waiting.some((o: any) => Boolean(o.sent)), renew };
     }
     // 새 추억앨범 주소 이름 확인(쓰는 대로 바로) → {label, host, free, reason?}
     case 'album-name': {
@@ -707,9 +798,10 @@ async function handle(req: Request, now: number) {
       return { ok: true, order: orderOut(row), pay: payOf(row, card, await returnBase(b.returnUrl)) };
     }
     // 카드 결제 마치기(v6): 서버가 포트원에 직접 물어 확인 → {state: paid | test | pending | failed, order, message?}
+    //  자동 갱신 회차 신청(sub 있음 — v7)은 서버만 마친다 → 찾을 수 없음(404)
     case 'card-done': {
       if (!await hit('bjcd:' + me.id, 3600, 300)) throw fail(429, '너무 자주 확인했어요. 조금 뒤에 다시 해 주세요.');
-      const o: any = await q(db.from('bj_orders').select('*').eq('id', String(b.id || '')).eq('member', me.id).eq('pay', 'card').maybeSingle());
+      const o: any = await q(db.from('bj_orders').select('*').eq('id', String(b.id || '')).eq('member', me.id).eq('pay', 'card').is('sub', null).maybeSingle());
       if (!o) throw fail(404, '신청을 찾을 수 없어요.');
       const r = await finishCard(o, now);
       return { ok: true, state: r.state, order: orderOut(r.order), ...(r.message ? { message: r.message } : {}) };
@@ -726,7 +818,8 @@ async function handle(req: Request, now: number) {
     }
     case 'cancel': {
       // 카드 신청(v6): 먼저 포트원에 물어 결제가 끝나 있으면 취소하지 않고 마친다(결제했는데 취소돼 버리는 일 막기). 못 물으면 취소하지 않는다(503).
-      const mine: any = await q(db.from('bj_orders').select('*').eq('id', String(b.id || '')).eq('member', me.id).eq('state', 'pending').maybeSingle());
+      //  자동 갱신 회차 신청(sub 있음 — v7)은 회원이 취소하지 않는다(자동 갱신 끄기로) → 찾을 수 없음(404)
+      const mine: any = await q(db.from('bj_orders').select('*').eq('id', String(b.id || '')).eq('member', me.id).eq('state', 'pending').is('sub', null).maybeSingle());
       if (mine?.pay === 'card') {
         const p = await portonePayment(mine.pay_id);
         if (p && String(p.status || '') === 'PAID') {
@@ -736,7 +829,7 @@ async function handle(req: Request, now: number) {
             message: done.message || (done.state === 'paid' ? '결제가 이미 끝나 있어서 취소하지 않았어요. 이용 기간이 생겼어요.' : '테스트 결제가 이미 끝나 있어서 취소하지 않았어요.') };
         }
       }
-      const r: any = await q(db.from('bj_orders').update({ state: 'canceled', done: now }).eq('id', String(b.id || '')).eq('member', me.id).eq('state', 'pending').select('*'));
+      const r: any = await q(db.from('bj_orders').update({ state: 'canceled', done: now }).eq('id', String(b.id || '')).eq('member', me.id).eq('state', 'pending').is('sub', null).select('*'));
       if (!r?.[0]) throw fail(404, '취소할 신청을 찾을 수 없어요.');
       return { ok: true, order: orderOut(r[0]) };
     }
@@ -815,7 +908,7 @@ function makeHandler(deps: { db: any; env: (k: string) => string | undefined; fe
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const route = new URL(req.url).pathname.replace(/^.*?\/bakje-billing\/?/, '').replace(/\/+$/, '');
     try {
-      if (req.method === 'GET' && route === 'health') return json(200, { ok: true, v: 6, year: true, addon: true, push: true, newAlbum: true, albumGate: true, munchkinPass: true, card: true });
+      if (req.method === 'GET' && route === 'health') return json(200, { ok: true, v: 7, year: true, addon: true, push: true, newAlbum: true, albumGate: true, munchkinPass: true, card: true, sub: true });
       if (req.method === 'POST' && (route === '' || route === 'api')) return json(200, await handle(req, clock()));
       return json(404, { ok: false, error: '찾을 수 없어요.' });
     } catch (e) {

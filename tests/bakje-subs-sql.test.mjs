@@ -9,8 +9,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
-  fakeDb, fakeNet, setupBilling, loadBilling, assertNoSecrets, webhookRequest, renewRequest, billingKey, payment,
-  COLUMNS, DEFAULTS, NOT_NULL, INDEXES, MEMBERS, STORE, CHANNEL, BILL_CHANNEL, BILL_LIVE_CHANNEL, BILL_TEST_CHANNEL, CARD, LIVE, SUB_CARD, SUB_LIVE,
+  fakeDb, fakeNet, setupBilling, loadBilling, partOf, SOURCE, assertNoSecrets, webhookRequest, renewRequest, billingKey, payment,
+  COLUMNS, DEFAULTS, NOT_NULL, INDEXES, INT_COLS, MEMBERS, STORE, CHANNEL, BILL_CHANNEL, BILL_LIVE_CHANNEL, BILL_TEST_CHANNEL, CARD, LIVE, SUB_CARD, SUB_LIVE,
   SUB_DATA_KEY, WEBHOOK_SECRET, RENEW_KEY, PAYER, AFTER_DEC, URL_FN, ok
 } from './helpers/billing-fakes.mjs';
 
@@ -491,4 +491,90 @@ test('assertNoSecrets(s, words): bodies·net.hooks·logs·net.mails 어디에 �
   assert.throws(() => assertNoSecrets(e, [PAYER.email]), /bodies/);
   assert.throws(() => assertNoSecrets(clean, []), /글자/);
   assert.throws(() => assertNoSecrets(clean, ['']), /글자/);
+});
+
+// ================= 도우미 보강(Task 1 검토 Minor 1·3·6 — Task 2 에서) =================
+// bj_orders 칸 정의: 처음 만든 표 + 그 뒤 마이그레이션들이 더한 칸(schema.sql 전체)
+function ordersDefs() {
+  const all = statements(SCHEMA_RAW);
+  const defs = tableCols(all.find((s) => s.startsWith('create table if not exists bj_orders (')));
+  for (const s of all) {
+    const m = s.match(/^alter table bj_orders add column if not exists (.+)$/);
+    if (m) defs[m[1].split(' ')[0]] = m[1];
+  }
+  return defs;
+}
+const intTypes = (defs) => Object.fromEntries(Object.entries(defs).map(([c, d]) => [c, d.split(' ')[1]]).filter(([, t]) => t === 'int' || t === 'bigint'));
+
+test('가짜 DB 정수 칸(INT_COLS) 이 SQL 의 int·bigint 칸과 같다(bj_subs · bj_orders)', () => {
+  assert.deepEqual(INT_COLS.bj_subs, intTypes(tableCols(createSubs())));
+  assert.deepEqual(INT_COLS.bj_orders, intTypes(ordersDefs()));
+  assert.equal(INT_COLS.bj_subs.next_at, 'bigint');
+  assert.equal(INT_COLS.bj_orders.sub_cycle, 'int');
+});
+
+test('가짜 DB 정수 칸: 소수·글자·참거짓 → 22P02(insert·update·upsert — 아무것도 안 바뀜) · 숫자 글은 수로 · int 범위 밖 → 22003 · NaN 은 null(JSON 처럼)', async () => {
+  const db = fakeDb({ bj_members: MEMBERS, bj_subs: [subRow('s1', 'mDj', 'active', { next_at: 100 })], bj_orders: [orderRow('o1', { sub: 's1', sub_cycle: 1 })] });
+  const subs = () => db.from('bj_subs'), orders = () => db.from('bj_orders');
+  // insert
+  assert.equal(code(await subs().insert(subRow('s2', 'mEtc', 'canceled', { months: 1.5 }))), '22P02');
+  assert.equal(code(await subs().insert(subRow('s2', 'mEtc', 'canceled', { next_at: 100.25 }))), '22P02', 'bigint 도');
+  assert.equal(code(await orders().insert(orderRow('o2', { amount: 2999.9 }))), '22P02');
+  assert.equal(code(await orders().insert(orderRow('o2', { created: 'abc' }))), '22P02');
+  assert.equal(code(await orders().insert(orderRow('o2', { sub_cycle: true }))), '22P02');
+  assert.equal(db.T.bj_subs.length, 1);
+  assert.equal(db.T.bj_orders.length, 1);
+  // update — 실패하면 아무것도 안 바뀜
+  assert.equal(code(await subs().update({ next_at: 1.5, tries: 1 }).eq('id', 's1')), '22P02');
+  assert.equal(db.T.bj_subs[0].next_at, 100);
+  assert.equal(db.T.bj_subs[0].tries, 0);
+  assert.equal(code(await orders().update({ sub_cycle: 2.5 }).eq('id', 'o1')), '22P02');
+  assert.equal(db.T.bj_orders[0].sub_cycle, 1);
+  // upsert
+  assert.equal(code(await subs().upsert(subRow('s1', 'mDj', 'active', { cycle: 0.5 }))), '22P02');
+  assert.equal(db.T.bj_subs[0].cycle, 0);
+  // 정수는 그대로 · 숫자 글('12')은 Postgres 처럼 수로 · 큰 수는 bigint 만
+  assert.equal(code(await subs().update({ next_at: 1795000000000, tries: 2 }).eq('id', 's1')), null);
+  assert.equal(db.T.bj_subs[0].next_at, 1795000000000);
+  assert.equal(code(await subs().update({ cycle: '3' }).eq('id', 's1')), null);
+  assert.equal(db.T.bj_subs[0].cycle, 3);
+  assert.equal(code(await subs().update({ tries: 2147483648 }).eq('id', 's1')), '22003', 'int 는 32비트');
+  assert.equal(db.T.bj_subs[0].tries, 2);
+  // NaN·Infinity 는 supabase-js 가 JSON 으로 보내면 null — 비어도 되는 칸은 null, not null 칸은 23502
+  assert.equal(code(await subs().update({ lock_at: Number.NaN }).eq('id', 's1')), null);
+  assert.equal(db.T.bj_subs[0].lock_at, null);
+  assert.equal(code(await subs().update({ tries: Number.POSITIVE_INFINITY }).eq('id', 's1')), '23502');
+  assert.equal(db.T.bj_subs[0].tries, 2);
+  // 정수 칸을 모르는 표(bj_entitlements 등)는 그대로
+  assert.equal(code(await db.from('bj_entitlements').insert({ member: 'mDj', product: 'munchkin', until: 1.5 })), null);
+});
+
+test('loadBilling 의 잘라 읽기(partOf): 시작·끝 표시가 하나라도 없거나 두 번이거나 차례가 틀리면 바로 실패', () => {
+  const START = '// ==== 시험이 따로 읽는 곳 시작 ====', END = '// ==== 시험이 따로 읽는 곳 끝 ====';
+  const part = partOf(SOURCE);
+  assert.ok(part.startsWith(START));
+  assert.ok(!part.includes(END), '끝 표시 앞까지만');
+  assert.ok(SOURCE.slice(SOURCE.indexOf(END)).includes('Deno.serve'), '끝 표시 뒤(Deno.serve)는 안 읽음');
+  assert.throws(() => partOf(SOURCE.replace(END, '// 끝')), /끝 표시/);
+  assert.throws(() => partOf(SOURCE.replace(START, '// 시작')), /시작 표시/);
+  assert.throws(() => partOf(SOURCE + '\n' + END + '\n'), /두 번/);
+  assert.throws(() => partOf(SOURCE + '\n' + START + '\n'), /두 번/);
+  assert.throws(() => partOf(`${END}\n${'x'.repeat(2000)}\n${START}\n`), /차례/);
+  assert.throws(() => partOf(`${START}\nlet a = 1;\n${END}\n`), /짧/);
+});
+
+test('billingKey·webhookRequest 의 기본 번호는 차례에서 나오지 않음(어느 시험을 먼저 돌려도 같은 뜻) · 겹치지 않음', async () => {
+  const many = Array.from({ length: 200 }, () => billingKey().billingKey);
+  assert.equal(new Set(many).size, many.length);
+  for (const k of many) assert.match(k, /^billing-key-test-[0-9a-f]{12}$/);
+  const ids = Array.from({ length: 200 }, () => webhookRequest('Transaction.Paid', {}).headers.get('webhook-id'));
+  assert.equal(new Set(ids).size, ids.length);
+  for (const id of ids) assert.match(id, /^msg_test_[0-9a-f]{12}$/);
+  // 새로 불러온 도우미(차례가 처음부터인 것과 같음)도 앞 것과 겹치지 않는다 — 차례 번호(0001…)였다면 같은 번호가 나옴
+  const fresh = await import(new URL('./helpers/billing-fakes.mjs?fresh=' + Date.now(), import.meta.url).href);
+  const again = await import(new URL('./helpers/billing-fakes.mjs?again=' + Date.now(), import.meta.url).href);
+  assert.notEqual(fresh.billingKey().billingKey, again.billingKey().billingKey);
+  assert.notEqual(fresh.webhookRequest('x', {}).headers.get('webhook-id'), again.webhookRequest('x', {}).headers.get('webhook-id'));
+  // 직접 준 id 는 그대로
+  assert.equal(webhookRequest('x', {}, { id: 'msg_given' }).headers.get('webhook-id'), 'msg_given');
 });
