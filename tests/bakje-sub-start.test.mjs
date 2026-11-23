@@ -855,7 +855,7 @@ test('두 번 누름·두 탭(RF2): 빌링키 있는 앞 ready(첫 결제 확인
   assert.equal(subOf(stale, 'sprior000001').state, 'canceled');
 });
 
-test('sub-key 잠금: 처리 중(15분 안 잠금)이면 409 · 동시에 두 번 → 결제 한 번 · 15분 지난 잠금은 잡음 · 켜진(active·failing) 구독에 → 409(지우지 않음 — 카드 바꾸기는 과제 5)', async () => {
+test('sub-key 잠금: 처리 중(15분 안 잠금)이면 409 · 동시에 두 번 → 결제 한 번 · 15분 지난 잠금은 잡음 · 켜진(active·failing) 구독에 → 카드 바꾸기 길(과제 5 — 자세히는 bakje-sub-cancel.test.mjs)', async () => {
   const s = setup({ now: NOW, card: SUB_LIVE });
   const r = ok(await start(s, 'mDj', { plan: 'munchkin', months: 1 }));
   const k = keyFor(s, r.issue, 'mDj');
@@ -873,17 +873,19 @@ test('sub-key 잠금: 처리 중(15분 안 잠금)이면 409 · 동시에 두 �
   assert.equal(posts(s).length, 1);
   assert.equal(subOf(s, r.sub.id).state, 'active');
   assert.equal(subOf(s, r.sub.id).lock_at, null);
-  // 켜진 구독
+  // 켜진 구독(과제 5 전에는 409 SUB_ON) → 이제 카드 바꾸기: 새 키 저장 · 실패 중이면 그 자리에서 한 번 결제.
+  //  옛 키가 풀 수 없는 잠근 글이면 포트원에서 지우지 못하고 기록만 — 바꾸기는 그대로
   for (const st of ['active', 'failing']) {
-    const t = setup({ now: NOW, card: SUB_LIVE, subs: [subSeed('son000000001', 'mDj', st, { billing_key: 'v1.made-up-sealed-0001', key_hash: 'made-up-hash-0001', key_gone: false, cycle: 1 })] });
+    const t = setup({ now: NOW, card: SUB_LIVE, subs: [subSeed('son000000001', 'mDj', st, { billing_key: 'v1.made-up-sealed-0001', key_hash: 'made-up-hash-0001', key_gone: false, cycle: 1, next_at: NOW + DAY })] });
     const tk = keyFor(t, { issueId: subOf(t, 'son000000001').issue_id }, 'mDj');
     const tr = await t.call('mDj', 'sub-key', { id: 'son000000001', billingKey: tk.billingKey });
-    assert.equal(tr.status, 409, st);
-    assert.equal(tr.body.error, SUB_ON);
+    assert.equal(tr.status, 200, st);
+    assert.equal(tr.body.state, 'active', st);
     assert.equal(deletes(t).length, 0);
-    assert.equal(posts(t).length, 0);
-    assert.equal(subOf(t, 'son000000001').key_hash, 'made-up-hash-0001');
+    assert.equal(posts(t).length, st === 'failing' ? 1 : 0, st);
+    assert.equal(subOf(t, 'son000000001').key_hash, sha(tk.billingKey));
     assert.equal(subOf(t, 'son000000001').lock_at, null);
+    assert.ok(t.logs.some((l) => l.includes('자동 갱신: 옛 카드 등록 지우기 503')), st);
   }
   // 1시간 10번(bjsk:)
   s.db.hits.set('bjsk:mDj', 10);
