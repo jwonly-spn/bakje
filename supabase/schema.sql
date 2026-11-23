@@ -462,3 +462,7 @@ alter table bj_orders add column if not exists sub_cycle int;
 create unique index if not exists bj_orders_sub_once on bj_orders(sub, sub_cycle) where sub is not null and state in ('paid', 'test');
 -- 카드 설정에 정기결제 채널 키(비밀 아님)와 자동 갱신 단추 누구에게
 update bj_settings set value = value || '{"subOn":"off","billChannelKey":""}'::jsonb where key = 'card' and not (value ? 'subOn');
+
+-- [bakje_renew_cron] 예약 작업 bj-renew(자동 갱신, 10분마다) — 여기서는 실행하지 않는다. 적용 차례:
+--   1) 마이그레이션 bakje_subs  2) 함수 bakje-billing v7 올리기  3) 마이그레이션 bakje_renew_cron(supabase/migrations/20261123_bakje_renew_cron.sql: 열쇠 bj_renew_cron 만들기 + cron.schedule('bj-renew', …))
+--   끄려면: select cron.unschedule('bj-renew');
