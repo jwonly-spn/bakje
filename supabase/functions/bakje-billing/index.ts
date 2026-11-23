@@ -42,6 +42,10 @@
 //     → sub-key(서버가 포트원 GET /billing-keys 로 직접 확인 · 잠가 저장 · 첫 회차가 있으면 바로 POST /payments/{id}/billing-key → 조회 → finishCard → grantOrder → subPaid)
 //     · 첫 결제가 안 되면 구독 canceled + 카드 등록 지움 + 첫 신청 취소(계획 P3) · 결제하는 분은 조회 답 customer, 없으면 화면이 보낸 값을 그 한 번만(저장 안 함 — P7)
 //     · 같은 회차 두 번째 성공은 그 신청 취소 + 운영자 환불 알림(twiceSub) · 자동 결제 알림 첫 줄은 🔁
+//  ③ 예약 결제(과제 4): POST /bakje-billing/renew-run(pg_cron bj-renew 10분마다 · 머리말 x-renew-key = junlive_secrets bj_renew_cron, 같은 길이 비교 — 아니면 401)
+//     → ② 켜다 만 ready 정리 · ③ 결제할 때가 된 구독 25건(renewOne: 잠금 → 앞 시도 먼저 조회 → 회원·앨범·미룸·금액·결제하는 분 → 회차 신청 → 빌링키 결제)
+//     · 실패는 다음 날 오전 10시에 다시, 3번이면 멈춤 + 운영자 알림(subFailed) · ④ 끝난 구독의 카드 등록 지우기 → 답 {ok, charged, failed, moved, stopped, cleaned}
+//     · 계좌이체·카드 1회로 기간이 늘면 그 회원 구독의 다음 결제일을 뒤로(grantOrder 끝 — 계획 P6)
 //  bj_subs.billing_key·customer(잠근 글)·key_hash 는 답·console 기록·운영자 알림·오류 글 어디에도 넣지 않는다(bj_subs 쓰기 오류는 code 만 남김 — qs).
 // 주의: MCP 로 올릴 때 백슬래시-u 글자 표기가 풀려 버리므로 이 파일에는 그런 표기를 쓰지 않는다.
 import { createClient } from 'jsr:@supabase/supabase-js@2';
@@ -375,6 +379,16 @@ async function makeAlbum(o: any, now: number) {
 //  extra.sub(v7 — 자동 갱신 첫 회차): 그 구독의 신청(sub·sub_cycle)으로 늘 새로 만든다(다시 쓰기 없음). 구독 줄(bj_subs)을 먼저 넣은 뒤 부른다(외래 키).
 // 연장할 추억앨범 고르기(buildOrder·자동 갱신이 같이 씀): 보낸 album 이 가진 앨범이면 그것, 가진 앨범이 하나면 그것, 아니면 null
 const albumPick = (b: any, owns: string[]) => (typeof b.album === 'string' && owns.includes(b.album) ? b.album : owns.length === 1 ? owns[0] : null);
+// 신청 줄 만들기(buildOrder · 자동 갱신 회차 신청이 같이 씀 — 사전 점검 S6): 번호 'o'+11자 · 입금자명(닉네임 6자 + 숫자 4자리)
+//  · 카드면 pay_id 'mk-'+번호·test_only(+ 메모 · 자동 갱신 회차면 sub·sub_cycle)
+function orderRow(me: any, now: number, v: { plan: string; months: number; amount: number; album: string | null; untilTo?: number | null; want?: { host: string; label: string; name: string } | null;
+  pay?: string; testOnly?: boolean; note?: string; sub?: string; subCycle?: number }): any {
+  const payer = ((me.nickname || 'DJ').replace(/\s+/g, '').slice(0, 6)) + digits4();
+  const id = 'o' + rid(11);
+  return { id, member: me.id, nick: me.nickname || '', plan: v.plan, months: v.months, amount: v.amount, payer, album: v.album, created: now, until_to: v.untilTo ?? null,
+    want_host: v.want?.host ?? null, want_label: v.want?.label ?? null, want_name: v.want?.name ?? null,
+    ...(v.pay === 'card' ? { pay: 'card', pay_id: 'mk-' + id, test_only: v.testOnly === true, ...(v.note ? { note: v.note } : {}), ...(v.sub ? { sub: v.sub, sub_cycle: v.subCycle ?? 1 } : {}) } : {}) };
+}
 async function buildOrder(b: any, me: any, now: number, c: any, pay = 'bank', testOnly = false, extra: { sub?: string; subCycle?: number } = {}): Promise<{ row: any; reuse: boolean }> {
   if (!open(c)) throw fail(503, '이용권 신청을 준비하고 있어요. 조금 뒤에 다시 해 주세요.');
   const plan = typeof b.plan === 'string' && PLANS[b.plan] ? b.plan : '';
@@ -422,11 +436,7 @@ async function buildOrder(b: any, me: any, now: number, c: any, pay = 'bank', te
   if (!await hit('bjod:' + me.id, 3600, 10)) throw fail(429, '신청을 너무 자주 했어요. 조금 뒤에 다시 해 주세요.');
   const waiting: any = await q(db.from('bj_orders').select('id').eq('member', me.id).eq('state', 'pending').is('sub', null));   // 자동 갱신 회차 신청은 셈에서 빠진다(v7)
   if (waiting.length >= 3) throw fail(409, '확인을 기다리는 신청이 있어요. 그 신청을 마치거나 취소한 뒤 다시 해 주세요.');
-  const payer = ((me.nickname || 'DJ').replace(/\s+/g, '').slice(0, 6)) + digits4();
-  const id = 'o' + rid(11);
-  const row: any = { id, member: me.id, nick: me.nickname || '', plan, months, amount, payer, album, created: now, until_to: untilTo,
-    want_host: want?.host ?? null, want_label: want?.label ?? null, want_name: want?.name ?? null,
-    ...(pay === 'card' ? { pay: 'card', pay_id: 'mk-' + id, test_only: testOnly, ...(note ? { note } : {}), ...(extra.sub ? { sub: extra.sub, sub_cycle: extra.subCycle ?? 1 } : {}) } : {}) };
+  const row: any = orderRow(me, now, { plan, months, amount, album, untilTo, want, pay, testOnly, note, sub: extra.sub, subCycle: extra.subCycle });
   await q(db.from('bj_orders').insert(row));
   return { row: { ...row, state: 'pending' }, reuse: false };
 }
@@ -468,6 +478,8 @@ async function grantOrder(o: any, now: number, card = false) {
       out.albumPaid = until;
     }
   }
+  // 계좌이체·카드 1회로 기간이 늘면(구독 회차 신청이 아닐 때 — 회차는 subPaid 가 맡음) 그 회원 구독의 다음 결제일을 뒤로(계획 P6). 실패해도 늘린 기간은 그대로.
+  if (!o.sub && o.member) { try { await laterNext(o.member); } catch (e) { if (!(e instanceof Fail)) console.error('자동 갱신 다음 결제일', errName(e)); } }
   return { until: out, albumFail };
 }
 
@@ -822,16 +834,20 @@ async function portoneDeleteKey(key: string) {
   return false;
 }
 // 빌링키 결제 한 번(설계안 6-2): 금액·이름·번호는 신청(서버) 값. 답이 실패·끊겨도 throw 하지 않고 기록만(상태·type — 값 없이) — 결과는 늘 GET /payments 로 본다
-async function portoneCharge(o: any, billingKey: string, customer: { name: string; phoneNumber: string; email: string }) {
+//  답 'sent'(2xx) · 'rejected'(포트원이 2xx 아닌 답 — 받아서 끝낸 요청) · 'lost'(답이 끊김·보내지 못함 — 결제가 됐는지 모름)
+async function portoneCharge(o: any, billingKey: string, customer: { name: string; phoneNumber: string; email: string }): Promise<'sent' | 'rejected' | 'lost'> {
   const secret = env('PORTONE_API_SECRET');
-  if (!secret || !PAY_ID_RE.test(String(o.pay_id || ''))) { console.error('portone: 결제 확인 열쇠가 없거나 결제 번호 모양이 달라요'); return; }
+  if (!secret || !PAY_ID_RE.test(String(o.pay_id || ''))) { console.error('portone: 결제 확인 열쇠가 없거나 결제 번호 모양이 달라요'); return 'lost'; }
   const body = { storeId: env('PORTONE_STORE_ID'), billingKey, orderName: subName(o.plan, Number(o.months)),
     customer: { id: o.member, name: { full: customer.name }, phoneNumber: customer.phoneNumber, email: customer.email }, amount: { total: Number(o.amount) }, currency: 'KRW' };
   try {
     const r = await http(`${PORTONE_API}/payments/${encodeURIComponent(o.pay_id)}/billing-key`, { method: 'POST', headers: { Authorization: `PortOne ${secret}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(body), signal: AbortSignal.timeout(10000) });
-    if (!r.ok) { const p: any = await r.json().catch(() => null); console.error('portone charge', r.status, line(p?.type, 60)); }
-  } catch (e) { console.error('portone charge', errName(e)); }
+    if (r.ok) return 'sent';
+    const p: any = await r.json().catch(() => null);
+    console.error('portone charge', r.status, line(p?.type, 60));
+    return 'rejected';
+  } catch (e) { console.error('portone charge', errName(e)); return 'lost'; }
 }
 // 결제하는 분(계획 P7): 빌링키 조회 답 customer(이름·휴대폰·이메일이 다 있으면) 먼저, 아니면 화면이 sub-key 에 보낸 {fullName, phoneNumber, email}(그 한 번만 — 저장 안 함)
 //  한 줄 글로 다듬고 길이는 이 파일의 다른 칸과 같은 값(이름·번호 40 · 긴 글 200)
@@ -893,13 +909,16 @@ async function subPick(b: any, me: any, now: number, c: any) {
 }
 // 자동 결제 한 번 = 저장한 빌링키를 풀어 portoneCharge → portonePayment → finishCard(→ grantOrder). 조회가 끊기면 pending(다음 차례에 다시 조회).
 //  금액은 신청(o.amount) 그대로 — 회차 금액(subCharge)은 신청을 만드는 쪽이 정한다.
+//  포트원이 결제 요청에 2xx 아닌 답을 했고(받아서 끝낸 요청) 그 번호에 결제도 없음(404) → failed(결제가 생길 수 없음 — 끊김처럼 pending 으로 두면
+//  예약 작업이 10분마다 같은 회차 새 신청을 만들며 실패를 세지 않음). 답이 끊긴 것(lost)은 그대로 pending.
 async function chargeSub(sub: any, o: any, customer: { name: string; phoneNumber: string; email: string }, now: number): Promise<{ state: string; order: any; message?: string }> {
   const k: any = await qs(db.from('bj_subs').select('billing_key').eq('id', sub.id).maybeSingle());
   if (!k?.billing_key) { console.error('자동 갱신: 저장한 카드 등록이 없어요'); throw fail(503, BROKEN); }
-  await portoneCharge(o, await openText(k.billing_key), customer);
+  const sent = await portoneCharge(o, await openText(k.billing_key), customer);
   let p: any;
   try { p = await portonePayment(o.pay_id); }
   catch (e) { if (e instanceof Fail) return { state: 'pending', order: o }; throw e; }
+  if (!p && sent === 'rejected') return { state: 'failed', order: o, message: CARD_DONE_MSG.failed };
   return finishCard(o, now, p);
 }
 // 회차 결제가 끝남(paid·test): 조건부(cycle = 회차 − 1 — 두 번 불려도 한 번)로 cycle·tries 0·last_error 비움·active·다음 결제일
@@ -918,10 +937,33 @@ async function subPaid(sub: any, o: any, expectedEnd: number, now: number) {
   return done?.[0] || null;
 }
 // 첫 결제가 안 됨(계획 P3): 구독 canceled(last_error 까닭) · 첫 신청 canceled 'NONE'(돈이 들어온 적 있는 신청 — pay_channel 있음 — 은 그대로) · 포트원 카드 등록 지움(되면 key_gone)
+//  key 가 빈 글이면(예약 작업 ② — 풀어 둔 빌링키가 없음) 지우기는 같은 차례 정리 ④ 가 한다
 async function firstFailed(sub: any, o: any, key: string, why: string, note: string, now: number) {
   await qs(db.from('bj_subs').update({ state: 'canceled', canceled: now, next_at: null, last_error: why }).eq('id', sub.id).eq('state', 'ready'));
   if (o) await q(db.from('bj_orders').update({ state: 'canceled', done: now, pay_channel: 'NONE', note }).eq('id', o.id).eq('state', 'pending').is('pay_channel', null));
-  if (await portoneDeleteKey(key)) await qs(db.from('bj_subs').update({ key_gone: true, billing_key: null }).eq('id', sub.id).eq('state', 'canceled'));
+  if (key && await portoneDeleteKey(key)) await qs(db.from('bj_subs').update({ key_gone: true, billing_key: null }).eq('id', sub.id).eq('state', 'canceled'));
+}
+// 이미 끝난 회차 신청(paid·test — 다른 길이 먼저 마침)의 "결제 전 끝"(새 결제 길의 expected 자리 — subPaid 가 max(지금 끝, 이 값)으로 다음 결제일을 정함 · P5)
+//  · test: 기간이 안 늘어 지금 셈(quoteEnd)과 같음
+//  · paid: 기간을 이미 늘렸으니 지금 기간으로 다시 셈하면 한 달 밀림(H2) — 그 신청이 끝난 때에 가진 기간이 없던 것처럼 셈한 끝(max(끝난 때, 1/1) + 개월).
+//    실제 결제 전 끝보다 늦지 않고, 기간 늘리기가 실패했어도 다음 결제일이 지금 근처가 되어 곧바로 다음 회차를 결제하지 않게(과제 3 고침 라운드 1 Minor 4)
+//  sub-key(useKey)·예약 작업(renewOne·ready 정리)·(과제 6) 웹훅이 같이 쓴다(장부 Task 4 안내 ①)
+async function endAfter(sub: any, done: any, now: number) {
+  if (done.state !== 'test') return quoteEnd(sub.plan, Number(sub.months), {}, null, Number(done.done) || now);
+  const { ents, albumPaid } = await subNow(sub.member ?? null, sub.plan, sub.album || done.album || null);
+  return quoteEnd(sub.plan, Number(sub.months), ents, albumPaid, now);
+}
+// 계좌이체·카드 1회로 기간이 늘었을 때(grantOrder 끝 — 계획 P6): 그 회원의 active·test_only 아님·잠금 없음 구독의 next_at = max(지금 값, 지금 끝 3일 전 10시)
+//  (예약 작업의 미룸과 같은 셈을 미리 — 화면·알림 날짜가 틀리지 않게) · 앞당기지 않음 · 그새 다른 값이 됐으면 빗나감
+async function laterNext(member: string) {
+  const live: any[] = await qs(db.from('bj_subs').select(SUB_COLS).eq('member', member).eq('state', 'active').eq('test_only', false).is('lock_at', null));
+  for (const s of live) {
+    const { ents, albumPaid } = await subNow(member, s.plan, s.album ?? null);
+    const due = nextAtOf(subEndOf(s.plan, ents, albumPaid));
+    if (s.next_at != null && due <= Number(s.next_at)) continue;
+    const b = db.from('bj_subs').update({ next_at: due }).eq('id', s.id).eq('state', 'active').is('lock_at', null);
+    await qs(s.next_at == null ? b.is('next_at', null) : b.eq('next_at', s.next_at));
+  }
 }
 // 어느 구독에도 붙지 않은 카드 등록(늦게 옴·다른 키·저장이 빗나감)만 포트원에서 지운다.
 //  지금 DB 에서 이 빌링키를 쥔 구독(key_gone false)이 하나라도 있으면 — 이 구독 자신이라도(잠금이 넘어가 다른 요청이 저장함 등) — 지우지 않는다(고침 라운드 2).
@@ -974,16 +1016,8 @@ async function useKey(sub: any, key: string, given: unknown, me: any, now: numbe
     if (!on?.[0]) throw fail(409, SUB_ENDED);   // 그새 끝남(저장한 키는 예약 작업 정리 ④ 가 지움)
     return answer('active', null);
   }
-  // 끝난 신청(paid·test — 다른 길이 먼저 마침)의 "결제 전 끝"(새 결제 길의 expected 자리 — subPaid 가 max(지금 끝, 이 값)으로 다음 결제일을 정함 · P5)
-  //  · test: 기간이 안 늘어 지금 셈(quoteEnd)과 같음
-  //  · paid: 기간을 이미 늘렸으니 지금 기간으로 다시 셈하면 한 달 밀림(H2) — 그 신청이 끝난 때에 가진 기간이 없던 것처럼 셈한 끝(max(끝난 때, 1/1) + 개월).
-  //    실제 결제 전 끝보다 늦지 않고, 기간 늘리기가 실패했어도 다음 결제일이 지금 근처가 되어 곧바로 2회차를 결제하지 않게(고침 라운드 1 Minor 4)
-  const endAfter = async (done: any) => {
-    if (done.state !== 'test') return quoteEnd(s1.plan, Number(s1.months), {}, null, Number(done.done) || now);
-    const { ents, albumPaid } = await subNow(s1.member, s1.plan, s1.album || done.album || null);
-    return quoteEnd(s1.plan, Number(s1.months), ents, albumPaid, now);
-  };
-  if (o.state === 'paid' || o.state === 'test') { await subPaid(s1, o, await endAfter(o), now); return answer(o.state === 'test' ? 'test' : 'active', o); }
+  // 끝난 신청(paid·test — 다른 길이 먼저 마침)은 그 신청 기준 "결제 전 끝"(endAfter)으로 마침
+  if (o.state === 'paid' || o.state === 'test') { await subPaid(s1, o, await endAfter(s1, o, now), now); return answer(o.state === 'test' ? 'test' : 'active', o); }
   if (o.state !== 'pending') { await firstFailed(s1, o, key, 'card', '자동 결제 실패', now); return answer('failed', o, SUB_FIRST_FAIL); }
   // ③-나 첫 회차 결제. 다음 결제일 기준은 결제(기간 늘리기) 전에 셈(사전 점검 H2)
   const { ents, albumPaid } = await subNow(s1.member, s1.plan, s1.album);
@@ -1010,7 +1044,7 @@ async function useKey(sub: any, key: string, given: unknown, me: any, now: numbe
   if (r.state === 'paid' || r.state === 'test') { await subPaid(s1, r.order, expected, now); return answer(r.state === 'test' ? 'test' : 'active', r.order, r.message); }
   if (r.state === 'twice') {   // 같은 회차가 이미 다른 신청으로 끝남 — 그 신청 기준으로 마침
     const done: any[] = await q(db.from('bj_orders').select('*').eq('sub', sub.id).eq('sub_cycle', 1).in('state', ['paid', 'test']).limit(1));
-    if (done[0]) await subPaid(s1, done[0], await endAfter(done[0]), now);
+    if (done[0]) await subPaid(s1, done[0], await endAfter(s1, done[0], now), now);
     return answer(done[0]?.state === 'test' ? 'test' : 'active', done[0] || r.order, r.message);
   }
   if (r.state === 'failed') {
@@ -1020,6 +1054,245 @@ async function useKey(sub: any, key: string, given: unknown, me: any, now: numbe
     return answer('failed', r.order || o, money ? r.message : SUB_FIRST_FAIL);
   }
   return answer('pending', r.order || o, SUB_PAY_WAIT);   // 답·조회 모두 끊김 — 구독은 ready 그대로(키 있음), 예약 작업 정리가 다시 조회
+}
+
+// ── 예약 결제(v7 과제 4 — 설계안 3-3·6-5·6-6 + 사용자 결정 4: 끝나기 3·2·1일 전 하루 한 번씩 3번) ──
+// 예약 작업 열쇠(계획 P2): 머리말 x-renew-key 와 junlive_secrets bj_renew_cron 값을 같은 길이로 비교(jl-watch same 과 같음) — 값이 없거나 빈 글이면 늘 거짓. 값은 기록·답에 안 냄.
+const sameText = (a: unknown, b: unknown) => {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length || !a.length) return false;
+  let x = 0;
+  for (let i = 0; i < a.length; i++) x |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return x === 0;
+};
+async function renewKeyOk(req: Request) {
+  const { data, error } = await db.from('junlive_secrets').select('value').eq('key', 'bj_renew_cron').maybeSingle();
+  if (error) { console.error('junlive_secrets', line(error.code, 10) || '?'); throw fail(503, BROKEN); }
+  return sameText(req.headers.get('x-renew-key') || '', typeof data?.value === 'string' ? data.value : '');
+}
+// 한 차례가 쓰는 시간: 예약 작업(pg_net)이 답을 기다리는 60초(jl-watch 와 같은 timeout_milliseconds — 계획 Task 7). 지금까지 가장 오래 걸린 하나만큼도
+//  남지 않았으면 남은 것은 다음 차례(사전 점검 S14 — 끊겨도 잠금·앞 시도 조회가 있어 두 번 결제는 없음). tick = makeHandler 의 시계.
+const RENEW_RUN_MS = 60000;
+let tick: () => number = () => Date.now();
+// 멈춤 알림의 까닭 글(운영자 — last_error 마다)
+const SUB_WHY: Record<string, string> = {
+  card: `카드 결제가 ${RENEW_TRIES}번 되지 않았어요`,
+  customer: '결제하는 분 이름·휴대폰·이메일을 찾지 못했어요',
+  key: '카드 등록을 찾지 못했어요',
+  album: '추억앨범이 지워졌거나 주인이 바뀌었어요',
+  price: '이용권이 준비 중(가격 0)이라 결제하지 않았어요'
+};
+// 운영자 알림 "⚠️ 자동 갱신 멈춤" — 닉네임·이용권·까닭 한 줄씩(빌링키·결제하는 분은 넣지 않음). 알림이 안 가도 멈춤은 그대로.
+async function stopNotice(sub: any, why: string) {
+  await quiet((async () => {
+    const m: any = sub.member ? await q(db.from('bj_members').select('nickname').eq('id', sub.member).maybeSingle()) : null;
+    const body = `${line(m?.nickname, 40) || '(닉네임 없음)'}\n${subName(sub.plan, Number(sub.months))}\n까닭: ${SUB_WHY[why] || why}`;
+    await notifyOps(`⚠️ 자동 갱신 멈춤\n${body}`, '⚠️ 자동 갱신 멈춤', body);
+  })());
+}
+// 자동 결제가 안 됨(why: card·customer·key): 회차 신청(있으면) canceled 'NONE'·'자동 결제 실패'(돈이 들어온 적 있는 신청 — pay_channel 있음 — 은 그대로) · tries + 1
+//  · RENEW_TRIES 에 닿으면 stopped·next_at 없음 + 운영자 알림(기간은 원래 끝나는 날까지) · 아니면 failing·다음 한국 날짜 오전 10시
+//  · 두 갈래 모두 last_error = why(사전 점검 S4) · o 가 없으면(결제하는 분·카드 등록이 없어 신청 전) 신청 정리만 건너뜀(S18) · 답 = 바뀐 state(빗나가면 null)
+async function subFailed(sub: any, o: any, now: number, why: string) {
+  if (o) await q(db.from('bj_orders').update({ state: 'canceled', done: now, pay_channel: 'NONE', note: '자동 결제 실패' }).eq('id', o.id).eq('state', 'pending').is('pay_channel', null));
+  const was = Number(sub.tries) || 0, tries = was + 1, stop = tries >= RENEW_TRIES;
+  const v = stop ? { state: 'stopped', next_at: null, tries, last_error: why } : { state: 'failing', next_at: retryAtOf(now), tries, last_error: why };
+  const r: any[] = await qs(db.from('bj_subs').update(v).eq('id', sub.id).in('state', ['active', 'failing']).eq('tries', was).select('id'));
+  if (!r?.[0]) return null;
+  if (stop) await stopNotice(sub, why);
+  return v.state;
+}
+const unlockSub = async (id: string, now: number) => {
+  try { await qs(db.from('bj_subs').update({ lock_at: null }).eq('id', id).eq('lock_at', now)); } catch { /* 기록은 qs 가 남김 — 잠금은 15분 뒤 저절로 풀림 */ }
+};
+// 회차 결제 한 번(예약 작업 ③ · 과제 5 카드 바꾸기도 씀 — 그때는 부르는 쪽이 자기 잠금을 먼저 풀고 next_at = now 로 둔 뒤): 조건부 잠금(다섯 겹 ①) → renewLocked → 늘 잠금 풂.
+//  답 'charged'(그 회차 끝남) | 'failed'(실패 — 내일 다시) | 'moved'(그새 기간을 더 삼) | 'stopped'(멈춤·탈퇴) | 'skipped'(잠금을 못 잡음·결과를 아직 모름)
+//  given = 그 자리 결제 때 화면이 보낸 결제하는 분(과제 5 — 조회 답에 없을 때 그 한 번만, 저장 안 함 · P7)
+async function renewOne(sub: any, now: number, c: any, given?: unknown): Promise<string> {
+  const got: any[] = await qs(db.from('bj_subs').update({ lock_at: now }).eq('id', sub.id).in('state', ['active', 'failing']).lte('next_at', now)
+    .or(`lock_at.is.null,lock_at.lt.${now - LOCK_STALE}`).select(SUB_COLS));
+  if (!got?.[0]) return 'skipped';
+  try { return await renewLocked(got[0], now, c, given); }
+  finally { await unlockSub(got[0].id, now); }
+}
+// 잠근 채(s = 잠그며 다시 읽은 줄):
+//  ⑤ 앞 시도 먼저(다섯 겹 ② — 회원·앨범·미룸·가격 검사보다 먼저: 그 검사로 멈춰도 이미 들어온 돈은 마치게. 과제 3 고침 라운드 1 Important 1 과 같은 차례)
+//     이번 회차의 pending 신청을 모두 포트원에 물음 — 결제 없음(404)·FAILED → 그 신청만 정리하고 계속 · PAID(·취소됨) → finishCard(두 번째 성공은 twiceSub — 사전 점검 M3)
+//     · 아직 결제 중·조회 실패 → 결과를 모르니 skipped. 그 회차에 paid·test 가 하나라도 생겼으면 subPaid 만(새 결제 없음).
+//     · 돈은 들어왔는데 이용권을 못 준 결제(금액 다름 등 — 운영자 알림은 finishCard 가 보냄)·취소된 결제는 이번 회차를 또 결제하지 않고 실패로 셈(내일 다시)
+//  ② 회원: 탈퇴(member null) → canceled · 막힌 계정 · 운영자(test_only 아님 — 계획 P4) → stopped 'account' (카드 등록은 ④ 가 지움)
+//  ③ 앨범(test_only 아님 — S15): 앨범 이용권인데 구독 album 이 비었고 1회차 이상 · 그 앨범의 주인이 아님 → stopped 'album' + 알림
+//  ④ 미룸(test_only 아님 — P5): 지금 끝 3일 전 10시가 아직이면 결제 없이 next_at 만(active·tries 0·까닭 비움 — S4)
+//  ⑥ 회차 금액 0(준비 중) → stopped 'price' + 알림(P8 — 0원 결제 없음) ⑦ 결제하는 분: 포트원 빌링키 조회 답(없거나 ISSUED 아님 → 'key' 실패 · 결제하는 분 없음 → 'customer' 실패)
+//  ⑧ 다음 결제일 기준을 결제 전에 셈(H2) → 회차 신청(orderRow — S6) → chargeSub → paid·test: subPaid · twice: 끝난 신청으로 subPaid · failed: subFailed · pending: 그대로(시도 안 셈)
+async function renewLocked(s: any, now: number, c: any, given: unknown): Promise<string> {
+  const cycle = (Number(s.cycle) || 0) + 1, months = Number(s.months);
+  // 잠금을 쥔 채 바꾸기(다른 차례가 15분 넘은 잠금을 넘겨받았으면 빗나감)
+  const set = async (v: Record<string, unknown>) =>
+    Boolean(((await qs(db.from('bj_subs').update(v).eq('id', s.id).eq('lock_at', now).in('state', ['active', 'failing']).select('id'))) as any[])?.[0]);
+  const failed = async (o: any, why: string) => ((await subFailed(s, o, now, why)) === 'stopped' ? 'stopped' : 'failed');
+  const doneOf = async () => ((await q(db.from('bj_orders').select('*').eq('sub', s.id).eq('sub_cycle', cycle).in('state', ['paid', 'test']).order('done', { ascending: true }).limit(1))) as any[])[0] || null;
+  const before = await subNow(s.member ?? null, s.plan, s.album ?? null);
+  const expected = quoteEnd(s.plan, months, before.ents, before.albumPaid, now);   // 결제(기간 늘리기) 전 — H2
+  // ⑤ 앞 시도
+  const pend: any[] = await q(db.from('bj_orders').select('*').eq('sub', s.id).eq('sub_cycle', cycle).eq('state', 'pending').order('created', { ascending: true }));
+  let finished: any = null, bad: any = null, twice = false;
+  for (const o of pend) {
+    let p: any;
+    try { p = await portonePayment(o.pay_id); } catch (e) { if (e instanceof Fail) return 'skipped'; throw e; }
+    const st = p ? String(p.status || '') : '';
+    if (!p || st === 'FAILED') { await dropCard(o, now); continue; }
+    if (st !== 'PAID' && st !== 'CANCELLED' && st !== 'PARTIAL_CANCELLED') return 'skipped';
+    const r = await finishCard(o, now, p);
+    if (r.state === 'paid' || r.state === 'test') finished = finished || r.order;
+    else if (r.state === 'twice') twice = true;
+    else if (r.state === 'failed') bad = bad || r.order || o;
+    else return 'skipped';
+  }
+  if (finished) { await subPaid(s, finished, expected, now); return 'charged'; }
+  const prior = await doneOf();
+  if (prior) { await subPaid(s, prior, await endAfter(s, prior, now), now); return 'charged'; }
+  if (twice) return 'skipped';   // 두 번째 성공을 봤는데 끝난 신청을 못 찾음 — 결제하지 않고 다음 차례
+  if (bad) return failed(bad, 'card');
+  // ② 회원
+  const me: any = s.member ? await q(db.from('bj_members').select('id,nickname,state,is_admin').eq('id', s.member).maybeSingle()) : null;
+  if (!me) { await set({ state: 'canceled', canceled: now, next_at: null }); return 'stopped'; }
+  if (me.state === 'banned' || (me.is_admin === true && s.test_only !== true)) { await set({ state: 'stopped', next_at: null, last_error: 'account' }); return 'stopped'; }
+  // ③ 앨범
+  if (s.test_only !== true && PLANS[s.plan].products.includes('album')) {
+    const owner = s.album ? await q(db.from('bj_album_owners').select('album').eq('album', s.album).eq('member', me.id).maybeSingle()) : null;
+    if (s.album ? !owner : (Number(s.cycle) || 0) >= 1) {
+      if (await set({ state: 'stopped', next_at: null, last_error: 'album' })) await stopNotice(s, 'album');
+      return 'stopped';
+    }
+  }
+  // ④ 미룸
+  if (s.test_only !== true) {
+    const due = nextAtOf(subEndOf(s.plan, before.ents, before.albumPaid));
+    if (due > now) { await set({ state: 'active', next_at: due, tries: 0, last_error: '' }); return 'moved'; }
+  }
+  // ⑥ 금액
+  const charge = subCharge(s, c);
+  if (!charge) {
+    if (await set({ state: 'stopped', next_at: null, last_error: 'price' })) await stopNotice(s, 'price');
+    return 'stopped';
+  }
+  // ⑦ 결제하는 분
+  const k: any = await qs(db.from('bj_subs').select('billing_key').eq('id', s.id).maybeSingle());
+  const info = k?.billing_key ? await portoneBillingKey(await openText(k.billing_key)) : null;
+  if (!info || info.status !== 'ISSUED') return failed(null, 'key');
+  const who = customerOf(info, given);
+  if (!who) return failed(null, 'customer');
+  // ⑧ 회차 신청 → 결제
+  const o = orderRow(me, now, { plan: s.plan, months, amount: charge, album: s.album ?? null, pay: 'card', testOnly: s.test_only === true, sub: s.id, subCycle: cycle });
+  await q(db.from('bj_orders').insert(o));
+  const r = await chargeSub(s, { ...o, state: 'pending' }, who, now);
+  if (r.state === 'paid' || r.state === 'test') { await subPaid(s, r.order, expected, now); return 'charged'; }
+  if (r.state === 'twice') {
+    const d = await doneOf();
+    if (d) await subPaid(s, d, await endAfter(s, d, now), now);
+    return d ? 'charged' : 'skipped';
+  }
+  if (r.state === 'failed') return failed(r.order || o, 'card');
+  return 'skipped';   // 답·조회 끊김 — 신청은 pending 그대로, 다음 차례 ⑤ 가 조회
+}
+// 켜다 만 ready 정리(예약 작업 ② — 설계안 7장 "하루 지나도 ready 면 canceled") · 15분 안 잠금은 건너뜀(사전 점검 S5)
+//  카드 등록을 받음(key_gone false): 잠그고 첫 회차 신청을 봄 — 결제가 있으면 finishCard → subPaid(다음 결제일은 결제 전 셈 — H2)
+//   · 결제 없음(404)·거절·끝난 신청 → P3(canceled + 첫 신청 'NONE' — 카드 등록은 같은 차례 ④ 가 지움) · 결제 중·조회 실패는 그대로(다음 차례)
+//   · 첫 신청이 없음(결제 없이 켜기가 끝나지 못함)이면 하루 뒤 canceled. 답 'charged' | 'failed' | 'cleaned' | null(그대로)
+async function readyKeyed(r: any, now: number) {
+  const got: any[] = await qs(db.from('bj_subs').update({ lock_at: now }).eq('id', r.id).eq('state', 'ready').eq('key_gone', false)
+    .or(`lock_at.is.null,lock_at.lt.${now - LOCK_STALE}`).select(SUB_COLS));
+  const s = got?.[0];
+  if (!s) return null;
+  try {
+    const first: any = ((await q(db.from('bj_orders').select('*').eq('sub', s.id).eq('sub_cycle', 1).order('created', { ascending: false }).limit(1))) as any[])[0];
+    const p3 = async (o: any) => { await firstFailed(s, o, '', 'card', '자동 결제 실패', now); return 'failed'; };
+    if (!first) {
+      if (Number(s.created) >= now - READY_TTL) return null;
+      const gone: any[] = await qs(db.from('bj_subs').update({ state: 'canceled', canceled: now, next_at: null }).eq('id', s.id).eq('state', 'ready').eq('lock_at', now).select('id'));
+      return gone?.[0] ? 'cleaned' : null;
+    }
+    if (first.state === 'paid' || first.state === 'test') { await subPaid(s, first, await endAfter(s, first, now), now); return 'charged'; }
+    if (first.state !== 'pending') return p3(first);
+    const { ents, albumPaid } = await subNow(s.member ?? null, s.plan, s.album ?? null);
+    const expected = quoteEnd(s.plan, Number(s.months), ents, albumPaid, now);
+    let p: any;
+    try { p = await portonePayment(first.pay_id); } catch (e) { if (e instanceof Fail) return null; throw e; }
+    const st = p ? String(p.status || '') : '';
+    if (!p || st === 'FAILED') return p3(first);
+    if (st !== 'PAID' && st !== 'CANCELLED' && st !== 'PARTIAL_CANCELLED') return null;
+    const done = await finishCard(first, now, p);
+    if (done.state === 'paid' || done.state === 'test') { await subPaid(s, done.order, expected, now); return 'charged'; }
+    if (done.state === 'twice') {
+      const d: any = ((await q(db.from('bj_orders').select('*').eq('sub', s.id).eq('sub_cycle', 1).in('state', ['paid', 'test']).limit(1))) as any[])[0];
+      if (!d) return null;
+      await subPaid(s, d, await endAfter(s, d, now), now);
+      return 'charged';
+    }
+    if (done.state === 'failed') return p3(done.order || first);
+    return null;
+  } finally { await unlockSub(s.id, now); }
+}
+//  카드 등록 전(key_gone true)이고 하루 지남: canceled + 첫 신청 정리(dropCard — 카드 등록이 없으니 결제가 있을 수 없음 · sub-start 의 앞 ready 정리와 같음)
+async function readyDrop(r: any, now: number) {
+  const gone: any[] = await qs(db.from('bj_subs').update({ state: 'canceled', canceled: now, next_at: null }).eq('id', r.id).eq('state', 'ready').eq('key_gone', true)
+    .lt('created', now - READY_TTL).or(`lock_at.is.null,lock_at.lt.${now - LOCK_STALE}`).select('id'));
+  if (!gone?.[0]) return null;
+  const firsts: any[] = await q(db.from('bj_orders').select('*').eq('sub', r.id).eq('state', 'pending'));
+  for (const o of firsts) await dropCard(o, now);
+  return 'cleaned';
+}
+// 카드 등록 지우기(예약 작업 ④ — 설계안 3-3 ④·6-6): key_gone false 이고 (canceled·stopped · 탈퇴(member null) · 막힌 계정) 인 구독(15분 안 잠금은 다음 차례)
+const endedKeys = async (now: number) => {
+  const pick = () => db.from('bj_subs').select('id').eq('key_gone', false).or(`lock_at.is.null,lock_at.lt.${now - LOCK_STALE}`).order('created', { ascending: true }).limit(RENEW_BATCH);
+  const [ended, orphan, banned]: any = await Promise.all([qs(pick().in('state', ['canceled', 'stopped'])), qs(pick().is('member', null)),
+    q(db.from('bj_members').select('id').eq('state', 'banned'))]);
+  const blocked: any[] = banned.length ? await qs(pick().in('member', banned.map((m: any) => m.id))) : [];
+  return [...new Set([...ended, ...orphan, ...blocked].map((x: any) => x.id as string))];
+};
+//  지우기 전 지금 DB 에서 같은 빌링키를 쥔 다른 구독(key_gone false)이 있으면 포트원에서는 지우지 않고 이 줄에서만 뗌(과제 3 dropLateKey 와 같은 꼴)
+//  · 포트원 지우기가 되면 key_gone true·잠근 빌링키·결제하는 분 비움 · 안 되면 그대로(다음 차례 다시 — RF3). 답 = 포트원에서 지웠나
+async function dropKey(id: string) {
+  const k: any = await qs(db.from('bj_subs').select('billing_key,key_hash').eq('id', id).eq('key_gone', false).maybeSingle());
+  if (!k) return false;
+  const held: any[] = k.key_hash ? await qs(db.from('bj_subs').select('id').eq('key_hash', k.key_hash).eq('key_gone', false).neq('id', id).limit(1)) : [];
+  if (!held.length && k.billing_key && !(await portoneDeleteKey(await openText(k.billing_key)))) return false;
+  const off: any[] = await qs(db.from('bj_subs').update({ key_gone: true, billing_key: null, customer: null }).eq('id', id).eq('key_gone', false).select('id'));
+  return Boolean(off?.[0]) && !held.length;
+}
+// 예약 작업 한 차례(설계안 3-3): ① (과제 15 자리 — 결제 전 알림, 지금은 없음) ② 켜다 만 ready 정리 ③ 결제할 때가 된 구독(active·failing · next_at ≤ 지금 · 잠금 없음)
+//  next_at 오름차순 25건(RENEW_BATCH — 남은 것은 10분 뒤 차례) → 하나씩 renewOne ④ 끝난 구독의 카드 등록 지우기.
+//  하나가 실패해도(503 등 — 기록은 그 자리에서) 다음 것은 함 · 답은 수만
+async function runRenew(now: number) {
+  const out: Record<string, number> = { charged: 0, failed: 0, moved: 0, stopped: 0, cleaned: 0 };
+  const t0 = tick();
+  let slow = 0;
+  // 하나 처리: 시간이 남았으면 돌리고 결과를 셈(true = 지운 카드 등록) · 시간이 없으면 false(그 뒤는 모두 다음 차례)
+  const step = async (fn: () => Promise<string | boolean | null>) => {
+    if (tick() - t0 + slow >= RENEW_RUN_MS) return false;
+    const a = tick();
+    try {
+      const r = await fn();
+      if (r === true) out.cleaned++;
+      else if (typeof r === 'string' && r in out) out[r]++;
+    } catch (e) { console.error('자동 갱신 차례', e instanceof Fail ? e.status : errName(e)); }
+    finally { slow = Math.max(slow, tick() - a); }
+    return true;
+  };
+  const free = `lock_at.is.null,lock_at.lt.${now - LOCK_STALE}`;
+  // ② ready 정리
+  const [keyed, old]: any = await Promise.all([
+    qs(db.from('bj_subs').select(SUB_COLS).eq('state', 'ready').eq('key_gone', false).or(free).order('created', { ascending: true }).limit(RENEW_BATCH)),
+    qs(db.from('bj_subs').select(SUB_COLS).eq('state', 'ready').eq('key_gone', true).lt('created', now - READY_TTL).or(free).order('created', { ascending: true }).limit(RENEW_BATCH))]);
+  for (const r of keyed) if (!(await step(() => readyKeyed(r, now)))) return out;
+  for (const r of old) if (!(await step(() => readyDrop(r, now)))) return out;
+  // ③ 결제
+  const c = await cfg();
+  const due: any[] = await qs(db.from('bj_subs').select(SUB_COLS).in('state', ['active', 'failing']).lte('next_at', now).or(free).order('next_at', { ascending: true }).limit(RENEW_BATCH));
+  for (const s of due) if (!(await step(() => renewOne(s, now, c)))) return out;
+  // ④ 카드 등록 지우기
+  for (const id of await endedKeys(now)) if (!(await step(() => dropKey(id)))) return out;
+  return out;
 }
 
 async function handle(req: Request, now: number) {
@@ -1269,11 +1542,17 @@ async function handle(req: Request, now: number) {
 function makeHandler(deps: { db: any; env: (k: string) => string | undefined; fetch?: typeof fetch; clock?: () => number }) {
   db = deps.db; envOf = deps.env; http = deps.fetch || ((input, init) => fetch(input, init)); vapidCache = null;
   const clock = deps.clock || Date.now;
+  tick = clock;
   return async (req: Request) => {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const route = new URL(req.url).pathname.replace(/^.*?\/bakje-billing\/?/, '').replace(/\/+$/, '');
     try {
       if (req.method === 'GET' && route === 'health') return json(200, { ok: true, v: 7, year: true, addon: true, push: true, newAlbum: true, albumGate: true, munchkinPass: true, card: true, sub: true });
+      // 예약 작업(pg_cron bj-renew — 과제 4): 열쇠가 없거나 다르면 401 {ok:false} · 답은 수만
+      if (req.method === 'POST' && route === 'renew-run') {
+        if (!(await renewKeyOk(req))) return json(401, { ok: false });
+        return json(200, { ok: true, ...(await runRenew(clock())) });
+      }
       if (req.method === 'POST' && (route === '' || route === 'api')) return json(200, await handle(req, clock()));
       return json(404, { ok: false, error: '찾을 수 없어요.' });
     } catch (e) {
