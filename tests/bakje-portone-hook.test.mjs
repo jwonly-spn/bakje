@@ -506,7 +506,7 @@ test('빌링키 지워짐 — 우리가 지우는 중(판정 4): 끈·멈춘·re
 
 // ================= 예약 결제와 겹침 =================
 
-test('예약 결제와 겹침: renew-run 이 잠근 채 포트원 답을 기다리는 동안 같은 결제의 Paid 웹훅이 먼저 마침 → 신청 paid 한 번 · cycle +1 한 번 · POST 한 번 · next_at 2/27 10:00(H2 — 늘리기 전 기준) · 🔁 알림 한 번 / 예약 결제가 먼저 마친 뒤 웹훅 → 변화 없음 / 결제 순간에 웹훅이 와서 섞여도 같음', async () => {
+test('예약 결제와 겹침: renew-run 이 잠근 채 포트원 답을 기다리는 동안 같은 결제의 Paid 웹훅 → 503(잠금 — 아무것도 안 함) → 예약 결제가 마침 → 다시 온 웹훅 200·변화 없음 · 신청 paid 한 번 · cycle +1 한 번 · POST 한 번 · next_at 2/27 10:00(H2) · 🔁 알림 한 번 / 예약 결제가 먼저 마친 뒤 웹훅 → 변화 없음 / 결제 순간에 웹훅이 와서 섞여도 같음', async () => {
   const check = (s, what) => {
     const os = subOrders(s, 'srenew000001');
     assert.equal(os.length, 1, what);
@@ -522,7 +522,7 @@ test('예약 결제와 겹침: renew-run 이 잠근 채 포트원 답을 기다�
     assert.equal(said(s, '🔁 자동 결제 3,000원').length, 1, what);
     assert.equal(s.net.hooks.length, 1, what + ' 환불 알림 없음');
   };
-  // ① 웹훅이 먼저: 예약 작업이 POST 답을 기다리는 사이 포트원은 결제를 마치고 웹훅을 보냄
+  // ① 예약 작업이 POST 답을 기다리는 사이 포트원은 결제를 마치고 웹훅을 보냄 → 웹훅은 잠금을 못 잡아 503(아무것도 안 함) → 예약 결제가 마침 → 포트원이 다시 보냄 → 200·변화 없음
   {
     const { s, keys } = await prep(NOW, { subs: [['srenew000001', 'mDj']], ents: MUNCHKIN_END });
     s.net.setDelay(30);
@@ -533,15 +533,21 @@ test('예약 결제와 겹침: renew-run 이 잠근 채 포트원 답을 기다�
     assert.equal(o.state, 'pending');
     assert.equal(subOf(s, 'srenew000001').lock_at, NOW, '예약 작업이 잠근 채');
     s.net.payments[o.pay_id] = subPayment(o);
-    assert.deepEqual(ok(await s.hook(PAID, { paymentId: o.pay_id })), { ok: true });
-    assert.equal(row(s, o.id).state, 'paid');
-    assert.equal(subOf(s, 'srenew000001').cycle, 2);
-    assert.equal(subOf(s, 'srenew000001').next_at, K('2027-02-27T10:00'), '웹훅도 늘리기 전 기간으로 셈');
+    const h = await s.hook(PAID, { paymentId: o.pay_id }, { id: 'msg_overlap_0001' });
+    assert.equal(h.status, 503);
+    assert.deepEqual(h.body, { ok: false });
+    assert.equal(row(s, o.id).state, 'pending', '잠긴 동안 웹훅은 아무것도 안 바꿈');
+    assert.equal(subOf(s, 'srenew000001').cycle, 1);
+    assert.equal(subOf(s, 'srenew000001').lock_at, NOW, '남의 잠금 그대로');
+    assert.equal(payGets(s).length, 0, '웹훅은 포트원에도 안 물음');
     assert.deepEqual(ok(await running), { ...ZERO, charged: 1 });
-    check(s, '웹훅 먼저');
+    check(s, '웹훅 503 → 예약 결제가 마침');
+    const done = snap(s);
+    for (let i = 0; i < 3; i++) assert.deepEqual(ok(await s.hook(PAID, { paymentId: o.pay_id }, { id: 'msg_overlap_0001' })), { ok: true });
+    assert.equal(snap(s), done, '다시 온 웹훅은 변화 없음');
     s.setNow(NOW + 10 * 60000);
     assert.deepEqual(await run(s), ZERO);
-    check(s, '웹훅 먼저 + 10분 뒤');
+    check(s, '+ 10분 뒤');
     noSecrets(s, keys);
   }
   // ② 예약 결제가 먼저 마침 → 뒤늦은 웹훅(재시도 포함)은 변화 없음
@@ -555,17 +561,169 @@ test('예약 결제와 겹침: renew-run 이 잠근 채 포트원 답을 기다�
     check(s, '예약 결제 먼저');
     noSecrets(s, keys);
   }
-  // ③ 결제 순간에 웹훅(포트원 늦춤 0·5·20ms — 둘의 조회가 섞임)
+  // ③ 결제 순간에 웹훅(포트원 늦춤 0·5·20ms — 둘이 섞임): 잠긴 동안이면 503 → 다시 보내면 200 · 결과는 한 번
   for (const d of [0, 5, 20]) {
     const { s, keys } = await prep(NOW, { subs: [['srenew000001', 'mDj']], ents: MUNCHKIN_END });
-    let h = null;
+    let h = null, pid = '';
     s.net.setDelay(d);
-    s.net.chargeWith(({ paymentId }) => { h = s.hook(PAID, { paymentId }); return 'PAID'; });
+    s.net.chargeWith(({ paymentId }) => { pid = paymentId; h = s.hook(PAID, { paymentId }, { id: 'msg_mixed_0001' }); return 'PAID'; });
     assert.deepEqual(await run(s), { ...ZERO, charged: 1 }, String(d));
-    assert.deepEqual(ok(await h), { ok: true });
+    const first = await h;
+    assert.ok([200, 503].includes(first.status), String(first.status));
     s.net.setDelay(0);
+    if (first.status === 503) assert.deepEqual(ok(await s.hook(PAID, { paymentId: pid }, { id: 'msg_mixed_0001' })), { ok: true });
     check(s, '섞임 ' + d);
     noSecrets(s, keys);
+  }
+});
+
+// 기간 쓰기(bj_entitlements upsert)를 ms 만큼 늦추고, 신청을 paid 로 바꾸는 update 가 끝난 바로 그때 fire() 를 한 번 부름(고침 라운드 1 — 검토자 재현 그대로)
+function afterSettle(s, grantMs, fire) {
+  const from = s.db.from;
+  let fired = null;
+  s.db.from = (name) => {
+    const b = from(name);
+    if (name === 'bj_entitlements') {
+      const up = b.upsert.bind(b);
+      b.upsert = (...a) => { const t = b.then.bind(b); b.then = (res, rej) => wait(grantMs).then(() => t(res, rej)); return up(...a); };
+    }
+    if (name === 'bj_orders') {
+      const up = b.update.bind(b);
+      b.update = (v) => {
+        if (v && v.state === 'paid' && !fired) {
+          const t = b.then.bind(b);
+          b.then = (res, rej) => t((x) => { if (x?.data?.length && !fired) fired = fire(x.data[0]); return res(x); }, rej);
+        }
+        return up(v);
+      };
+    }
+    return b;
+  };
+  return () => fired;
+}
+
+test('고침 라운드 1 — 정방향 겹침: 예약 결제가 신청을 paid 로 바꾼 직후·기간을 늘리기 전(기간 쓰기 0·15·100ms 늦춤)에 같은 결제의 Paid 웹훅 → 잠금 때문에 503 · 예약 결제가 마침 → next_at 2/27 10:00(2/24 아님) · 다시 온 웹훅 200·변화 없음', async () => {
+  for (const grantMs of [0, 15, 100]) {
+    const { s, keys } = await prep(NOW, { subs: [['srenew000001', 'mDj']], ents: MUNCHKIN_END });
+    const hookOf = afterSettle(s, grantMs, (o) => s.hook(PAID, { paymentId: o.pay_id }, { id: 'msg_race_0001' }));
+    assert.deepEqual(await run(s), { ...ZERO, charged: 1 }, String(grantMs));
+    assert.ok(hookOf(), '웹훅을 보냄');
+    const h = await hookOf();
+    const sub = subOf(s, 'srenew000001');
+    assert.equal(sub.cycle, 2, String(grantMs));
+    assert.equal(sub.next_at, K('2027-02-27T10:00'), `${grantMs}ms: 다음 결제 2/27 10:00`);
+    assert.equal(h.status, 503, String(grantMs));
+    assert.deepEqual(h.body, { ok: false });
+    assert.equal(sub.lock_at, null);
+    assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-02T00:00'));
+    const o = subOrders(s, 'srenew000001')[0];
+    const done = snap(s);
+    assert.deepEqual(ok(await s.hook(PAID, { paymentId: o.pay_id }, { id: 'msg_race_0001' })), { ok: true });
+    assert.equal(snap(s), done);
+    assert.equal(posts(s).length, 1);
+    assert.equal(said(s, '🔁 자동 결제 3,000원').length, 1);
+    noSecrets(s, keys);
+  }
+});
+
+test('고침 라운드 1 — 역방향 겹침: 답이 끊겨 pending 인 회차를 웹훅이 paid 로 바꾼 직후·기간을 늘리기 전(50ms 늦춤)에 예약 작업이 돎 → 잠긴 구독은 건드리지 않음(ZERO) · 웹훅이 마침 → next_at 2/27 10:00(2/24 아님) · POST 한 번', async () => {
+  const { s, keys } = await prep(NOW, { subs: [['srenew000001', 'mDj']], ents: MUNCHKIN_END });
+  s.net.chargeWith(() => { s.net.setDown(true); return 'LOST_PAID'; });
+  assert.deepEqual(await run(s), ZERO);
+  s.net.setDown(false);
+  s.net.chargeWith(null);
+  const o = subOrders(s, 'srenew000001')[0];
+  assert.equal(o.state, 'pending');
+  s.setNow(NOW + 3 * 60000);
+  const runOf = afterSettle(s, 50, () => s.renew());
+  assert.deepEqual(ok(await s.hook(PAID, { paymentId: o.pay_id })), { ok: true });
+  assert.ok(runOf(), '예약 작업을 돌림');
+  const ran = ok(await runOf());
+  const sub = subOf(s, 'srenew000001');
+  assert.equal(row(s, o.id).state, 'paid');
+  assert.equal(sub.cycle, 2);
+  assert.equal(sub.next_at, K('2027-02-27T10:00'), '다음 결제 2/27 10:00');
+  assert.deepEqual(ran, ZERO, '웹훅이 잠근 구독은 예약 작업이 건드리지 않음');
+  assert.equal(sub.lock_at, null, '웹훅이 잠금을 풂');
+  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-02T00:00'));
+  assert.equal(posts(s).length, 1);
+  assert.equal(said(s, '🔁 자동 결제 3,000원').length, 1);
+  noSecrets(s, keys);
+});
+
+test('고침 라운드 1 — 잠긴 구독(예약 결제·카드 등록·끄기 처리 중)의 회차 웹훅 → 503 {ok:false} · 표·포트원·남의 잠금 모두 그대로 — 다섯 번 와도 같음 · 풀린 뒤 다시 → 200·한 번만 마침 · 15분 넘은 잠금은 넘겨받음 · 한꺼번에 다섯 번도 결과 한 번 · 카드 1회 신청은 잠금과 상관없음', async () => {
+  const lost = async () => {
+    const { s, keys } = await prep(NOW, { subs: [['srenew000001', 'mDj']], ents: MUNCHKIN_END });
+    s.net.chargeWith(() => { s.net.setDown(true); return 'LOST_PAID'; });
+    assert.deepEqual(await run(s), ZERO);
+    s.net.setDown(false);
+    s.net.chargeWith(null);
+    s.setNow(NOW + 3 * 60000);
+    return { s, keys, o: subOrders(s, 'srenew000001')[0] };
+  };
+  const finished = (s, what) => {
+    const sub = subOf(s, 'srenew000001');
+    assert.equal(subOrders(s, 'srenew000001')[0].state, 'paid', what);
+    assert.equal(sub.cycle, 2, what);
+    assert.equal(sub.next_at, K('2027-02-27T10:00'), what);
+    assert.equal(sub.lock_at, null, what);
+    assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-02T00:00'), what);
+    assert.equal(said(s, '🔁 자동 결제 3,000원').length, 1, what);
+    assert.equal(posts(s).length, 1, what);
+  };
+  // 1분 전에 잡힌 잠금 → 다섯 번 503 · 아무것도 안 바뀜
+  {
+    const { s, keys, o } = await lost();
+    const held = s.now() - 60000;
+    subOf(s, 'srenew000001').lock_at = held;
+    const before = snap(s), calls = s.net.calls.length;
+    for (let i = 0; i < 5; i++) {
+      const r = await s.hook(PAID, { paymentId: o.pay_id }, { id: 'msg_locked_0001' });
+      assert.equal(r.status, 503);
+      assert.deepEqual(r.body, { ok: false });
+    }
+    assert.equal(snap(s), before, '표 그대로(남의 잠금도 그대로)');
+    assert.equal(subOf(s, 'srenew000001').lock_at, held);
+    assert.equal(s.net.calls.length, calls, '포트원 안 부름');
+    assert.equal(s.net.hooks.length, 0);
+    assert.ok(s.logs.some((l) => l.includes('다른 일이 처리하는 중')));
+    // 잠금이 풀린 뒤 포트원이 다시 보냄 → 200 · 한 번만 · 그 뒤 몇 번 와도 그대로
+    subOf(s, 'srenew000001').lock_at = null;
+    assert.deepEqual(ok(await s.hook(PAID, { paymentId: o.pay_id }, { id: 'msg_locked_0001' })), { ok: true });
+    finished(s, '풀린 뒤');
+    const done = snap(s);
+    for (let i = 0; i < 3; i++) ok(await s.hook(PAID, { paymentId: o.pay_id }, { id: 'msg_locked_0001' }));
+    assert.equal(snap(s), done);
+    noSecrets(s, keys);
+  }
+  // 15분 넘은 잠금(죽은 일) → 넘겨받아 마침
+  {
+    const { s, keys, o } = await lost();
+    subOf(s, 'srenew000001').lock_at = s.now() - 16 * 60000;
+    assert.deepEqual(ok(await s.hook(PAID, { paymentId: o.pay_id })), { ok: true });
+    finished(s, '15분 넘은 잠금');
+    noSecrets(s, keys);
+  }
+  // 한꺼번에 다섯 번(같은 시각) → 잡은 것만 마치고 나머지는 503 → 다시 보내면 200 · 결과 한 번
+  {
+    const { s, keys, o } = await lost();
+    const rs = await Promise.all([1, 2, 3, 4, 5].map(() => s.hook(PAID, { paymentId: o.pay_id }, { id: 'msg_together_0001' })));
+    assert.ok(rs.every((r) => r.status === 200 || r.status === 503), rs.map((r) => r.status).join(','));
+    assert.ok(rs.some((r) => r.status === 200));
+    for (const r of rs) if (r.status === 503) ok(await s.hook(PAID, { paymentId: o.pay_id }, { id: 'msg_together_0001' }));
+    finished(s, '한꺼번에');
+    noSecrets(s, keys);
+  }
+  // 카드 1회 신청: 그 회원의 구독이 잠겨 있어도 바로 마침
+  {
+    const { s, o, pid } = await cardOrder();
+    s.net.payments[pid] = payment(o);
+    const k = await liveSub('sother000001', 'mDj', AFTER_DEC, { lock_at: AFTER_DEC - 60000, next_at: AFTER_DEC + DAY });
+    s.T.bj_subs.push(k.row);
+    assert.deepEqual(ok(await s.hook(PAID, { paymentId: pid })), { ok: true });
+    assert.equal(row(s, o.id).state, 'paid');
+    assert.equal(subOf(s, 'sother000001').lock_at, AFTER_DEC - 60000);
+    noSecrets(s, [k.k]);
   }
 });
 
