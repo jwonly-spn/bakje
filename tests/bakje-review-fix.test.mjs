@@ -23,6 +23,8 @@ const KEY_BAD = '카드 등록을 확인하지 못했어요. 다시 등록해 �
 const HOOK_401 = '⚠️ 포트원 웹훅 서명이 맞지 않아요 — 비밀 값을 확인해 주세요';
 const RENEW_401 = '⚠️ 자동 결제 예약 작업 열쇠가 맞지 않아요';
 const REGRANT = '⚠️ 기간 늘리기를 다시 했어요 — 확인해 주세요';
+const GRANT_FAIL = '⚠️ 이용 기간을 늘리지 못했어요 — 15분 뒤 저절로 다시 늘려요. 직접 늘리지 말고, 다시 실패 알림이 오면 그때 확인해 주세요.';
+const REGRANT_FAIL = '⚠️ 기간 늘리기를 다시 해도 안 됐어요 — 확인해 주세요';
 const ZERO = { ok: true, charged: 0, failed: 0, moved: 0, stopped: 0, cleaned: 0, skipped: 0, errors: 0 };
 const who = (id) => ({ id, name: PAYER.name, phoneNumber: PAYER.phone, email: PAYER.email });
 const subOf = (s, id) => s.T.bj_subs.find((x) => x.id === id);
@@ -336,7 +338,12 @@ test('고침 5: paid 인데 기간 늘리기가 끊긴 카드 신청(granted 없
   breakGrant(s, 1);
   const done = ok(await s.call('mDj', 'card-done', { id: o.id }));
   assert.equal(done.state, 'paid');
-  assert.equal(done.message, '결제는 끝났어요. 이용 기간은 운영자가 곧 넣어 드릴게요.');
+  assert.equal(done.message, '결제는 끝났어요. 이용 기간은 잠시 뒤 저절로 늘어나요.');   // DJ 글도 사실대로(고침 2)
+  // 운영자 알림: 직접 늘리지 말라고(15분 뒤 저절로 다시 — 직접 늘리면 두 번이 됨 · 고침 2)
+  const first = s.net.hooks.filter((h) => h.startsWith('💳 카드 결제'));
+  assert.equal(first.length, 1);
+  assert.equal(first[0].split('\n').pop(), GRANT_FAIL);
+  assert.ok(!s.net.hooks.some((h) => h.includes('직접 늘리거나 환불')), '옛 글 없음');
   assert.equal(row(s, o.id).granted, null);
   assert.equal(entOf(s, 'mDj', 'munchkin'), undefined, '끊겨서 기간이 안 늘어남');
   // 15분 안: 그대로
@@ -362,21 +369,28 @@ test('고침 5: paid 인데 기간 늘리기가 끊긴 카드 신청(granted 없
   assert.equal(row(s, 'obank0000001').granted, null);
 });
 
-test('고침 5: 자동 갱신 회차 신청도 같음 — 다시 늘리기가 또 실패하면 granted 는 비운 채(다음 차례 다시) · renew-run 답 errors 에 셈', async () => {
+test('고침 5: 자동 갱신 회차 신청도 같음 — 다시 늘리기가 또 실패하면 granted 는 비운 채(다음 차례 다시) · renew-run 답 errors 에 셈 · 다시 늘리기 실패 운영자 알림은 하루 한 번(고침 2)', async () => {
   const now = K('2027-01-28T10:00');
   const { k, row: sub0 } = await liveRow('sregrant0001', 'mDj', now, { cycle: 2, next_at: K('2027-02-27T10:00') });
   const paid = { id: 'oregrant0001', member: 'mDj', nick: '밤톨', plan: 'munchkin', months: 1, amount: 3000, payer: '밤톨0000', created: now - 3600000, pay: 'card', pay_id: 'mk-oregrant0001',
     state: 'paid', done: now - 3000000, pay_at: now - 3000000, pay_channel: 'LIVE', sub: 'sregrant0001', sub_cycle: 2 };
   const s = setup({ now, card: SUB_LIVE, subs: [sub0], orders: [paid], ents: MUNCHKIN_END() });
   s.net.keys[k.billingKey] = k;
-  breakGrant(s, 1);
+  breakGrant(s, 2);
   assert.deepEqual(ok(await s.renew()), { ...ZERO, errors: 1 });
   assert.equal(row(s, 'oregrant0001').granted, null);
   assert.equal(s.net.hooks.filter((h) => h.startsWith(REGRANT)).length, 0);
+  const fails = () => s.net.hooks.filter((h) => h.startsWith(REGRANT_FAIL));
+  assert.equal(fails().length, 1, '다시 늘리기 실패 알림 한 번');
+  assert.deepEqual(fails()[0].split('\n').slice(1, 2), ['밤톨 · 먼치킨 1개월 · 2회차']);
+  assert.equal(s.db.hits.get('bjrg:oregrant0001'), 1);
   s.setNow(now + 10 * 60000);
+  assert.deepEqual(ok(await s.renew()), { ...ZERO, errors: 1 });
+  assert.equal(fails().length, 1, '또 실패해도 그날은 알림 다시 없음');
+  s.setNow(now + 20 * 60000);
   assert.deepEqual(ok(await s.renew()), ZERO);
   assert.equal(entOf(s, 'mDj', 'munchkin'), END + 30 * DAY);
-  assert.equal(row(s, 'oregrant0001').granted, now + 10 * 60000);
+  assert.equal(row(s, 'oregrant0001').granted, now + 20 * 60000);
   const al = s.net.hooks.filter((h) => h.startsWith(REGRANT));
   assert.equal(al.length, 1);
   assert.equal(al[0].split('\n')[1], '밤톨 · 먼치킨 1개월 · 2회차');

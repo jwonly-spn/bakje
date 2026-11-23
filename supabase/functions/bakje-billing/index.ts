@@ -577,7 +577,7 @@ const CARD_DONE_MSG: Record<string, string> = {
   mismatch: '결제 내용이 신청과 달라 이용권을 드리지 못했어요. 운영자가 확인하고 연락드릴게요.',
   refund: '테스트 결제 신청이라 이용권은 생기지 않아요. 실제로 나간 돈은 돌려 드려요.',
   album: '결제는 끝났어요. 앨범은 운영자가 곧 만들어 드릴게요.',
-  grant: '결제는 끝났어요. 이용 기간은 운영자가 곧 넣어 드릴게요.',
+  grant: '결제는 끝났어요. 이용 기간은 잠시 뒤 저절로 늘어나요.',   // 늘리기가 끊기면 예약 작업이 15분 뒤 다시 늘림(regrant — 전체 검토 고침 2)
   canceled: '취소한 신청이에요. 새로 신청해 주세요.',
   late: '취소한 신청이라 이용권은 생기지 않아요. 결제한 돈은 운영자가 돌려 드려요.',
   rejected: '운영자가 거절한 신청이에요. 새로 신청해 주세요.',
@@ -655,7 +655,8 @@ async function finishCard(o: any, now: number, got?: any): Promise<{ state: stri
   // 늘렸으면 granted(전체 검토 고침 5) — 비어 있으면 예약 작업이 15분 뒤 다시 늘린다(regrant). 표시만 못 하면 한 번 더 늘 수 있음(DJ 손해 없음 · 그때 알림)
   if (g) { try { await q(db.from('bj_orders').update({ granted: now }).eq('id', paid.id).eq('state', 'paid').is('granted', null)); } catch { /* q 가 기록 */ } }
   const fresh = paid.want_host ? `\n📚 새 추억앨범 · ${paid.want_label}.먼치킨.com` : '';
-  const after = !g ? '⚠️ 이용 기간을 늘리지 못했어요 — 직접 늘리거나 환불해 주세요.'
+  // 늘리기가 끊김: 예약 작업이 15분(LOCK_STALE) 뒤 저절로 다시 늘린다(regrant) — 운영자가 직접 늘리면 두 번이 되므로 하지 말라고(전체 검토 고침 2)
+  const after = !g ? '⚠️ 이용 기간을 늘리지 못했어요 — 15분 뒤 저절로 다시 늘려요. 직접 늘리지 말고, 다시 실패 알림이 오면 그때 확인해 주세요.'
     : g.albumFail ? `⚠️ 앨범을 못 만들었어요(${g.albumFail}) — 직접 만들거나 환불해 주세요.` : '이용 기간을 늘렸어요.';
   const title = auto || `💳 카드 결제 ${won(paid.amount)}`;
   await quiet(notifyOps(`${title}\n${what}${fresh}\n${after}`, title, `${what}${fresh}\n${after}`));
@@ -1318,12 +1319,24 @@ async function dropKey(id: string) {
 //  (구독 회차·카드 1회 모두 · 한 차례 RENEW_BATCH 개) → grantOrder 다시 → granted 를 조건부로 채움(채운 쪽만 운영자 알림 한 번).
 //  첫 늘리기가 됐는데 표시만 못 한 드문 경우엔 한 번 더 늘어남(DJ 손해 없음 — 알림으로 운영자가 앎). 다시 늘리기가 실패하면 granted 는 비운 채(다음 차례 · 답 errors).
 //  계좌이체 확인(ops-confirm)은 granted 를 쓰지 않아 고르지 않는다(pay 'card' 만). 답 null(수에 넣지 않음)
+//  다시 늘리기도 실패하면 운영자 알림(그 신청마다 하루 한 번 — hit bjrg:<신청 번호>, 웹훅 401 알림과 같은 하루) — finishCard 알림이 "다시 실패 알림이 오면 그때 확인"이라고 한 그 알림(전체 검토 고침 2)
 const REGRANT_HEAD = '⚠️ 기간 늘리기를 다시 했어요 — 확인해 주세요';
+const REGRANT_FAIL = '⚠️ 기간 늘리기를 다시 해도 안 됐어요 — 확인해 주세요';
 async function regrant(o: any, now: number) {
-  const g = await grantOrder(o, now, true);
+  const what = `${o.nick || '(닉네임 없음)'} · ${PLANS[o.plan].name} ${periodText(o)}${o.sub ? ` · ${o.sub_cycle}회차` : ''}`;
+  let g: { until: Record<string, number>; albumFail: string };
+  try { g = await grantOrder(o, now, true); }
+  catch (e) {
+    try {
+      if (await hit('bjrg:' + o.id, 86400, 1)) {
+        const tail = '예약 작업이 10분마다 다시 해요. 직접 늘리면 두 번 늘 수 있어요.';
+        await quiet(notifyOps(`${REGRANT_FAIL}\n${what}\n금액 ${won(Number(o.amount) || 0)} · 결제 번호 ${o.pay_id}\n${tail}`, REGRANT_FAIL, `${what}\n${tail}`));
+      }
+    } catch { /* hit 가 기록 — 다음 차례 다시 */ }
+    throw e;   // 답 errors 에 셈 · granted 는 비운 채(다음 차례 다시)
+  }
   const r: any[] = await q(db.from('bj_orders').update({ granted: now }).eq('id', o.id).eq('state', 'paid').is('granted', null).select('id'));
   if (!r?.[0]) return null;
-  const what = `${o.nick || '(닉네임 없음)'} · ${PLANS[o.plan].name} ${periodText(o)}${o.sub ? ` · ${o.sub_cycle}회차` : ''}`;
   const after = g.albumFail ? `⚠️ 앨범을 못 만들었어요(${g.albumFail}) — 직접 만들거나 환불해 주세요.` : '끊겼던 이용 기간 늘리기를 다시 했어요. 두 번 늘지 않았는지 확인해 주세요.';
   await quiet(notifyOps(`${REGRANT_HEAD}\n${what}\n금액 ${won(Number(o.amount) || 0)} · 결제 번호 ${o.pay_id}\n${after}`, REGRANT_HEAD, `${what}\n${after}`));
   return null;
