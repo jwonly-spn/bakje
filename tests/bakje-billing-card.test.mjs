@@ -1343,3 +1343,53 @@ test('운영자 엠베서더 주기·풀기(ops-amb): 운영자만 · 다시 주
   // 없는 엠베서더를 풀어도 오류 없음
   ok(await s.call('mOp', 'ops-amb', { member: 'mDj', on: false }));
 });
+
+// v19(11/29 사용자 "엠베서더 줄 때 앨범도 같이 열어줘")
+test('ops-amb + album: 엠베서더를 주면서 앨범도 — amb-album 과 같은 값 · 주인은 그 회원 · 이름 비우면 "<주소 이름> 추억앨범"(닉네임 없는 회원)', async () => {
+  const s = setup({ now: BEFORE_DEC });
+  s.T.bj_members.find((m) => m.id === 'mEtc').nickname = '';
+  const r = ok(await s.call('mOp', 'ops-amb', { member: 'mEtc', on: true, album: { label: '긴새벽' } }));
+  assert.equal(s.T.bj_ambassadors.length, 1);
+  assert.equal(s.T.bj_albums.length, 1);
+  const a = s.T.bj_albums[0];
+  assert.equal(a.name, '긴새벽 추억앨범');
+  assert.equal(a.note, '먼치킨 엠베서더');
+  assert.equal(a.paid_until, FREE_END);
+  assert.deepEqual(s.T.bj_album_owners.map((o) => [o.album, o.member]), [[a.id, 'mEtc']], '주인은 운영자가 아니라 그 회원');
+  assert.equal(s.T.bj_hosts.find((h) => h.album === a.id)?.host, new URL('https://긴새벽.먼치킨.com').hostname);
+  assert.equal(r.album.id, a.id);
+  assert.equal(r.member.albums, 1);
+  assert.equal(r.albumError, undefined);
+  assert.equal(s.T.bj_orders.length, 0);
+  assert.equal(s.T.bj_entitlements.length, 0);
+  // 이미 앨범이 있으면 다시 줘도 앨범은 그대로 하나(album 은 넘김)
+  const again = ok(await s.call('mOp', 'ops-amb', { member: 'mEtc', on: true, album: { label: '긴새벽둘' } }));
+  assert.equal(s.T.bj_albums.length, 1);
+  assert.equal(again.album, undefined);
+  // 이름을 적으면 그 이름
+  const s2 = setup({ now: BEFORE_DEC });
+  ok(await s2.call('mOp', 'ops-amb', { member: 'mDj', on: true, album: { label: 'bamtol', name: '밤톨 앨범' } }));
+  assert.equal(s2.T.bj_albums[0].name, '밤톨 앨범');
+  // album 없이 주면 예전 그대로(앨범 안 만듦)
+  const s3 = setup({ now: BEFORE_DEC });
+  const plain = ok(await s3.call('mOp', 'ops-amb', { member: 'mDj', on: true }));
+  assert.equal(s3.T.bj_albums.length, 0);
+  assert.equal(plain.album, undefined);
+});
+
+test('ops-amb + album: 주소가 안 되면 엠베서더도 안 줌(400·409) · 운영자만 · 풀 때 album 은 무시', async () => {
+  const s = setup({ now: BEFORE_DEC, albums: [{ id: 'aold', name: '있던 앨범', state: 'active', paid_until: null, created: 1 }] });
+  s.T.bj_hosts.push({ host: new URL('https://먼치.먼치킨.com').hostname, album: 'aold', created: 1 });
+  assert.equal((await s.call('mDj', 'ops-amb', { member: 'mDj', on: true, album: { label: '밤톨' } })).status, 403);
+  assert.equal((await s.call('mOp', 'ops-amb', { member: 'mDj', on: true, album: { label: 'Bad Name!' } })).status, 400);
+  assert.equal((await s.call('mOp', 'ops-amb', { member: 'mDj', on: true, album: { label: 'admin' } })).status, 400);
+  assert.equal((await s.call('mOp', 'ops-amb', { member: 'mDj', on: true, album: 'bamtol' })).status, 400);
+  const taken = await s.call('mOp', 'ops-amb', { member: 'mDj', on: true, album: { label: '먼치' } });
+  assert.equal(taken.status, 409);
+  assert.equal(taken.body.error, '이미 쓰이고 있는 주소예요. 다른 이름을 골라 주세요.');
+  assert.equal(s.T.bj_ambassadors.length, 0, '주소가 안 되면 엠베서더도 안 생김');
+  assert.equal(s.T.bj_albums.length, 1);
+  // 풀기에 album 이 와도 앨범은 안 만듦
+  ok(await s.call('mOp', 'ops-amb', { member: 'mDj', on: false, album: { label: '밤톨' } }));
+  assert.equal(s.T.bj_albums.length, 1);
+});

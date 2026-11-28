@@ -94,6 +94,11 @@ dialog.sheet { border: 0; border-radius: 20px; padding: 20px; width: min(92vw, 4
 dialog.sheet::backdrop { background: rgb(0 0 0 / .4); }
 dialog.sheet h2 { margin: 0; font-size: 19px; color: var(--text); }
 .sheet-btns { display: grid; grid-template-columns: 1fr 1.6fr; gap: 8px; margin-top: 4px; }
+/* 확인 창 안의 이름 붙은 칸(11/29 엠베서더 앨범 주소) */
+.ask-field { display: grid; gap: 6px; }
+.with-suffix { display: flex; align-items: center; gap: 6px; }
+.with-suffix .field { flex: 1; min-width: 0; }
+.with-suffix .muted { white-space: nowrap; }
 #toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: rgb(30 30 32 / .94); color: #fff; padding: 11px 16px; border-radius: 14px; font-size: 15px; max-width: 90vw; width: max-content; text-align: center; z-index: 10; }
 body.tabs-on #toast { bottom: calc(78px + env(safe-area-inset-bottom)); }
 #toast.bad { background: var(--red); }

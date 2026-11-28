@@ -42,6 +42,7 @@
 //  회원 op-msg-seen(봇의 [확인했어요] — 처음 한 번만 운영자 휴대폰에 푸시). 봇은 spoon-link report 답으로 메시지를 받는다. 답장은 없다. 자세한 것은 MSG_KEEP 위 주석.
 // v18(2026-11-28 밤, 전체 메시지 — 사용자 "운영자 페이지에서 전체 메세지도", 마이그레이션 bakje_op_messages_all 을 이 함수보다 먼저): ops-msg-send-all {body} →
 //  봇을 쓰는 회원마다 한 줄씩(같은 batch) · 묶음 메시지는 확인해도 운영자 푸시 없음 · ops-msgs 줄에 batch · ops-msg-del {batch} 로 묶음째 지우기. 봇·spoon-link 는 그대로.
+// v19(2026-11-29, 사용자 "엠베서더 줄 때 앨범도 같이 열어줘"): ops-amb {on:true, album:{label, name?}} — 앨범 없는 회원이면 엠베서더를 주면서 amb-album 과 같은 앨범도 만든다(ops-amb 위 주석).
 // 주의: MCP 로 올릴 때 백슬래시-u 글자 표기가 풀려 버리므로 이 파일에는 그런 표기를 쓰지 않는다.
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
@@ -955,13 +956,37 @@ async function handle(req: Request, now: number) {
       return { ok: true, members: ms.map((m: any) => memberOut(m, devs, owns, ents, ambs, spoonOf)) };
     }
     // 엠베서더 주기·풀기(2026-11-28): {member, on: true|false, note?} — on 이면 줄을 넣고(이미 있으면 처음 준 때 그대로), false 면 지운다 → {member: 회원 탭 한 줄}
+    //  v19(11/29 사용자 "엠베서더 줄 때 앨범도 같이 열어줘"): on + album {label, name?} 이면 앨범도 같이 — amb-album 과 같은 앨범(메모 '먼치킨 엠베서더' · 결제 끝나는 날 FREE_END · 주인·DJ·봇 잇기).
+      //  이미 앨범이 있는 회원이면 album 은 넘긴다(새로 안 만듦). 주소 검사(newAlbumOf — 이름·쓰는 주소·기다리는 새 앨범 신청)는 엠베서더 줄을 넣기 전에 해서, 주소가 안 되면 아무것도 안 바뀐다.
+      //  이름을 비우면 '<먼치킨 닉네임 또는 주소 이름> 추억앨범'. 검사 뒤 만들기가 실패하면 엠베서더는 준 채로 {albumError} 를 함께 돌려준다(운영자가 다른 주소로 다시 — 이미 엠베서더라 또 주기만 하면 됨).
+      //  → {member, album?: 만든 앨범(albumsOf 모양), albumError?}
     case 'ops-amb': {
       const id = typeof b.member === 'string' ? b.member : '';
       if (typeof b.on !== 'boolean') throw fail(400, '주기·풀기를 골라 주세요.');
-      if (!id || !await q(db.from('bj_members').select('id').eq('id', id).maybeSingle())) throw fail(404, '회원을 찾을 수 없어요.');
+      const who: any = id ? await q(db.from('bj_members').select('id,nickname').eq('id', id).maybeSingle()) : null;
+      if (!who) throw fail(404, '회원을 찾을 수 없어요.');
+      let want: any = null;
+      if (b.on && b.album != null && !(await ownsOf(id)).length) {
+        if (!isObj(b.album)) throw fail(400, '새 추억앨범의 주소 이름을 정해 주세요.');
+        const label = labelOf(b.album.label).label;
+        want = await newAlbumOf({ label: b.album.label, name: line(b.album.name, 200) || `${who.nickname || label} 추억앨범` }, who);
+        // 같은 회원에게 거의 동시에 두 번(다른 주소) 보내 앨범이 둘 생기지 않게 — amb-album 과 같은 10초 한도(같은 열쇠)
+        if (!await hit('bjamb:' + id, 10, 1)) throw fail(429, '방금 앨범 만들기를 눌렀어요. 10초 뒤에 다시 해 주세요.');
+      }
       if (b.on) await q(db.from('bj_ambassadors').upsert({ member: id, since: now, note: line(b.note, 100), by_member: me.id }, { onConflict: 'member', ignoreDuplicates: true }));
       else await q(db.from('bj_ambassadors').delete().eq('member', id));
-      return { ok: true, member: await memberRow(id) };
+      let album: any = null, albumError = '';
+      if (want) {
+        try {
+          if ((await ownsOf(id)).length) throw fail(400, '이미 추억앨범이 있어요.');
+          const aid = await makeAlbum({ id: null, member: id, want_host: want.host, want_name: want.name }, now, { note: '먼치킨 엠베서더', paidUntil: FREE_END });
+          album = (await albumsOf([aid]))[0] || null;
+        } catch (e) {
+          if (!(e instanceof Fail)) console.error(e);
+          albumError = e instanceof Fail ? (e.status === 409 ? '이미 쓰이고 있는 주소예요. 다른 이름을 골라 주세요.' : e.message) : BROKEN;
+        }
+      }
+      return { ok: true, member: await memberRow(id), ...(album ? { album } : {}), ...(albumError ? { albumError } : {}) };
     }
     // 운영자 메시지 보내기(v17): {member, body} → {msg}. 글은 msgBody 로 다듬는다(줄바꿈은 둠 · 1~500자). 봇은 다음 report(5분 안) 때 받는다.
     case 'ops-msg-send': {

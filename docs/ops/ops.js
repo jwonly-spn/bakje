@@ -119,17 +119,24 @@ const bill = (action, extra = {}) => call('bakje-billing', { action, ...extra })
 const beta = (action, extra = {}) => call('bakje-beta', { action, ...extra });
 
 // 확인 창(<dialog>)
-function ask({ title, lines = [], ok = '확인', cancel = '취소', danger = false, input = null }) {
+//  fields(2026-11-29 엠베서더 앨범 주소): [{key, label, value, placeholder, suffix, hint, max}] — 있으면 답이 {value: input 칸 글, [key]: 그 칸 글} 모양
+function ask({ title, lines = [], ok = '확인', cancel = '취소', danger = false, input = null, fields = null }) {
   return new Promise((resolve) => {
     const field = input ? h('input', { class: 'field', type: 'text', placeholder: input, maxlength: '200' }) : null;
+    const extra = (fields || []).map((f) => ({ ...f, el: h('input', { class: 'field', type: 'text', placeholder: f.placeholder || '', maxlength: String(f.max || 200), value: f.value || '', autocomplete: 'off' }) }));
     const dlg = h('dialog', { class: 'sheet' },
       h('h2', { text: title }),
       ...lines.map((l) => h('p', { lines: l })),
+      ...extra.map((f) => h('label', { class: 'ask-field' },
+        h('span', { class: 'small', text: f.label }),
+        f.suffix ? h('span', { class: 'with-suffix' }, f.el, h('span', { class: 'muted', text: f.suffix })) : f.el,
+        f.hint ? h('span', { class: 'muted small', text: f.hint }) : null)),
       field,
       h('div', { class: 'sheet-btns' },
         h('button', { class: 'btn', type: 'button', text: cancel, onclick: () => dlg.close('') }),
         h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), type: 'button', text: ok, onclick: () => dlg.close('ok') })));
-    dlg.addEventListener('close', () => { dlg.remove(); resolve(dlg.returnValue === 'ok' ? (field ? field.value.trim() : true) : null); });
+    const answer = () => (fields ? { value: field ? field.value.trim() : '', ...Object.fromEntries(extra.map((f) => [f.key, f.el.value.trim()])) } : (field ? field.value.trim() : true));
+    dlg.addEventListener('close', () => { dlg.remove(); resolve(dlg.returnValue === 'ok' ? answer() : null); });
     document.body.append(dlg);
     dlg.showModal();
   });
@@ -560,7 +567,7 @@ function settingsView() {
 
 // ---------- 회원 · 먼치킨 엠베서더(2026-11-28, bakje-billing ops-members · ops-amb) ----------
 // 사용자 "디제이 몇 명을 뽑아 먼치킨 엠베서더 — 먼치킨도 추억앨범도 전부 무료". 운영자가 이 탭에서 [엠베서더 주기]·[풀기].
-//  엠베서더인 동안: 먼치킨·송출 이용권이 늘 있고, 가진 추억앨범은 결제 끝나는 날이 지나도 쓴다. 앨범이 없으면 먼치킨.com/album 내 정보에서 바로 만든다.
+//  엠베서더인 동안: 먼치킨·송출 이용권이 늘 있고, 가진 추억앨범은 결제 끝나는 날이 지나도 쓴다. 앨범이 없으면 줄 때 주소 칸으로 같이 열고(11/29), DJ 도 먼치킨.com/album 내 정보에서 바로 만들 수 있다.
 //  풀면 그 자리에서 보통 회원과 같아진다(산 이용권·앨범·글은 그대로). 비밀번호·카카오 번호·본인인증 값은 서버가 보내지 않는다.
 const HOW = { kakao: '카카오', id: '아이디', both: '카카오 + 아이디' };
 const M_FILTER = [['all', '전체'], ['amb', '엠베서더'], ['dj', 'DJ'], ['listener', '리스너']];
@@ -609,7 +616,7 @@ function memberCard(m) {
   const msgBtn = h('button', { class: 'btn', type: 'button', 'aria-label': `${mNick(m)}님에게 메시지 보내기`, onclick: () => composeMsg(m) }, icon('msgs'), ' 메시지');
   let amb = null;
   if (m.admin) amb = null;   // 운영자는 엠베서더 단추 없음(아래 안내 한 줄) — [메시지]만 한 줄 가득
-  else if (m.amb) amb = h('button', { class: 'btn', type: 'button', disabled: !!acting, text: busy ? '푸는 중…' : '엠베서더 풀기', onclick: () => setAmb(m, false) });
+  else if (m.amb) amb = h('button', { class: 'btn', type: 'button', disabled: !!acting, text: busy && acting.kind === 'take' ? '푸는 중…' : '엠베서더 풀기', onclick: () => setAmb(m, false) });
   else amb = h('button', { class: 'btn tonal', type: 'button', disabled: !!acting, text: busy ? '주는 중…' : '엠베서더 주기', onclick: () => setAmb(m, true) });
   return h('article', { class: 'card member' + (m.amb ? ' sent' : '') },
     h('div', { class: 'card-top' },
@@ -621,24 +628,47 @@ function memberCard(m) {
     ents.length ? meta('muted small', ents.map((t, i) => (i ? t : '이용권 ' + t))) : null,
     m.admin ? h('p', { class: 'muted small', text: '운영자 계정은 늘 무료예요.' }) : null,
     m.amb ? h('p', { class: 'plan new-album', text: `🎖️ ${md(m.amb.since)}부터 엠베서더${m.amb.note ? ' · ' + m.amb.note : ''}` }) : null,
+    // 앨범 없는 엠베서더(11/29): [추억앨범 열기] — 줄 때 주소를 비웠거나 예전(11/28)에 준 엠베서더
+    m.amb && !m.albums && !m.admin ? h('div', { class: 'card-btns one' }, h('button', { class: 'btn tonal', type: 'button', disabled: !!acting, text: busy && acting.kind === 'album' ? '여는 중…' : '추억앨범 열기', onclick: () => setAmb(m, true) })) : null,
     m.state === 'banned' ? h('p', { class: 'error', text: '이용이 막힌 계정이에요.' }) : null,
     h('div', { class: 'card-btns' + (amb ? ' even' : ' one') }, msgBtn, amb));
 }
+// 앨범 주소 이름 추천(2026-11-29 사용자 "엠베서더 줄 때 앨범도 같이 열어줘"): 닉네임(없으면 스푼 닉네임)에서 한글·영어·숫자만 → 소문자 15자
+//  예) "긴 새벽⸝⸝ ☾" → "긴새벽". 서버 labelOf 가 다시 검사한다(예약어·이미 쓰는 주소 등).
+const albumLabelOf = (m) => [...String(m.nick || spoonOf(m)[0]?.nick || '').normalize('NFC').replace(/[^0-9A-Za-z가-힣]/g, '').toLowerCase()].slice(0, 15).join('');
+const albumFields = (m) => {
+  const label = albumLabelOf(m);
+  return [
+    { key: 'label', label: '추억앨범 주소', value: label, placeholder: '예: 먼치', suffix: '.먼치킨.com', max: 15, hint: '한글·영어 소문자·숫자 15자까지 · 비우면 앨범은 안 만들어요' },
+    { key: 'name', label: '앨범 이름', value: label ? `${label} 추억앨범` : '', placeholder: '비우면 "<주소> 추억앨범"', max: 40 }];
+};
+// on: 주기(앨범 없으면 주소 칸 — 같이 열기) · 풀기 · 이미 엠베서더인데 앨범이 없으면 [추억앨범 열기](같은 ops-amb — 처음 준 때·메모는 그대로)
 async function setAmb(m, on) {
   const nick = mNick(m);
-  const note = on
-    ? await ask({ title: `${nick}님을 먼치킨 엠베서더로 할까요?`, ok: '엠베서더 주기', input: '메모(운영자만 봐요, 비워도 돼요)',
-      lines: ['엠베서더인 동안 먼치킨·추억앨범·송출을 모두 무료로 써요.', '추억앨범이 없으면 먼치킨.com/album 내 정보에서 바로 만들 수 있어요.', '언제든 풀 수 있어요.'] })
-    : await ask({ title: `${nick}님의 엠베서더를 풀까요?`, ok: '풀기', danger: true,
-      lines: ['풀면 바로 보통 회원과 같아져요. 1월 1일부터는 이용권이 있어야 먼치킨·송출을 쓰고, 추억앨범은 결제 끝나는 날이 지나면 보기만 돼요.', '산 이용권·만든 앨범·글은 그대로 남아요.'] });
-  if (note == null) return;
-  acting = { id: m.id, kind: on ? 'give' : 'take' };
+  const withAlbum = on && !m.albums;
+  const onlyAlbum = on && !!m.amb;
+  let got;
+  if (onlyAlbum) got = await ask({ title: `${nick}님 추억앨범을 열까요?`, ok: '앨범 열기', lines: ['엠베서더라서 돈 없이 바로 만들어요. 주인은 이 회원이에요.'], fields: albumFields(m) });
+  else if (on) got = await ask({ title: `${nick}님을 먼치킨 엠베서더로 할까요?`, ok: '엠베서더 주기', input: '메모(운영자만 봐요, 비워도 돼요)',
+    lines: ['엠베서더인 동안 먼치킨·추억앨범·송출을 모두 무료로 써요.', withAlbum ? '추억앨범도 같이 열어 둘게요.' : '이미 추억앨범이 있어요. 그 앨범을 무료로 계속 써요.', '언제든 풀 수 있어요.'],
+    fields: withAlbum ? albumFields(m) : null });
+  else got = await ask({ title: `${nick}님의 엠베서더를 풀까요?`, ok: '풀기', danger: true,
+    lines: ['풀면 바로 보통 회원과 같아져요. 1월 1일부터는 이용권이 있어야 먼치킨·송출을 쓰고, 추억앨범은 결제 끝나는 날이 지나면 보기만 돼요.', '산 이용권·만든 앨범·글은 그대로 남아요.'] });
+  if (got == null) return;
+  const note = on && !onlyAlbum ? (typeof got === 'object' ? got.value : got) : '';
+  const album = withAlbum && got.label ? { label: got.label, ...(got.name ? { name: got.name } : {}) } : null;
+  if (onlyAlbum && !album) return toast('추억앨범 주소를 적어 주세요', true);
+  acting = { id: m.id, kind: onlyAlbum ? 'album' : on ? 'give' : 'take' };
   render();
   try {
-    const j = await bill('ops-amb', { member: m.id, on, ...(on && note ? { note } : {}) });
+    const j = await bill('ops-amb', { member: m.id, on, ...(note ? { note } : {}), ...(album ? { album } : {}) });
     const i = S.members.findIndex((x) => x.id === m.id);
     if (i >= 0 && j.member) S.members[i] = j.member;
-    toast(on ? `${nick}님을 엠베서더로 했어요` : `${nick}님의 엠베서더를 풀었어요`);
+    const opened = j.album ? `${album.label}.먼치킨.com 열었어요` : '';
+    if (j.albumError) toast(`${onlyAlbum ? '' : nick + '님을 엠베서더로 했어요. '}앨범은 못 만들었어요: ${j.albumError}`, true);
+    else if (!on) toast(`${nick}님의 엠베서더를 풀었어요`);
+    else if (onlyAlbum) toast(opened || '이미 추억앨범이 있어요');
+    else toast(`${nick}님을 엠베서더로 했어요${opened ? ' · ' + opened : ''}`);
   } catch (err) { toast(err.message, true); }
   finally { acting = null; render(); }
 }
