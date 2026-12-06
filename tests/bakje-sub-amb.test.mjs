@@ -6,7 +6,7 @@
 // 이름·키·카드·결제자는 모두 지어낸 시험 값이에요(진짜 비밀 값 아님).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadBilling, fakeDb, setupBilling as setup, billingKey, ok, sha, SUB_LIVE, DAY, SUB_DATA_KEY, PAYER } from './helpers/billing-fakes.mjs';
+import { loadBilling, fakeDb, setupBilling as setup, billingKey, ok, sha, SUB_LIVE, DAY, SUB_DATA_KEY, PAYER, payment } from './helpers/billing-fakes.mjs';
 
 const K = (s) => Date.parse(s + ':00+09:00');   // 'YYYY-MM-DDTHH:mm' 한국 시각
 const NOW = K('2027-01-28T10:00');               // 1/31 0시에 끝나는 1개월 구독의 다음 결제 차례
@@ -199,4 +199,103 @@ test('info: 예약 작업이 엠베서더라 끈 구독은 subs[0] state cancele
   const info = ok(await s.call('mDj', 'info'));
   assert.equal(info.subs[0].state, 'canceled');
   assert.equal(info.subs[0].lastError, 'amb');
+});
+
+// ================= 엠베서더 앨범 열기 — 자동 갱신 첫 회차 새 앨범 신청(합침 고침 라운드 1 · 검토 7 Minor 6) =================
+//  엠베서더가 되기 전에 결제와 함께 켜기 시작한(새 앨범) 구독의 첫 회차 신청이 기다리는 중이어도 amb-album·ops-amb 가 막히지 않는다.
+//  결제가 없으면 그 구독을 끄고(까닭 amb) 신청을 정리(NONE)한 뒤 연다 · 결제가 끝난(PAID) 신청이면 그대로 409 + 운영자 알림 한 번.
+const ALBUM_WAITING = '확인을 기다리는 추억앨범 신청이 있어요. 그 신청을 마치거나 취소한 뒤 다시 해 주세요.';
+const AMB_ALBUM_PAID = '⚠️ 엠베서더 앨범을 열지 못했어요 — 결제가 들어온 자동 갱신 새 앨범 신청이 있어요';
+const NEW_ALBUM = { plan: 'album', months: 1, start: 'pay', newAlbum: { label: '먼치', name: '먼치 추억앨범' } };
+async function waitingAlbumSub({ withKey = false } = {}) {
+  const s = setup({ now: NOW, card: SUB_LIVE, ents: ENTS, ambs: [] });
+  const st = ok(await s.call('mDj', 'sub-start', { ...NEW_ALBUM, ...AGREE }));
+  const o = subOrders(s, st.sub.id)[0];
+  assert.ok(o && o.state === 'pending' && o.want_host, '첫 회차 새 앨범 신청이 기다림');
+  let k = null;
+  if (withKey) {   // 카드 등록은 받았는데 첫 결제 결과를 아직 모르는 구독(sub-key again 길)
+    k = billingKey({ billingKey: 'billing-key-wait-album' });
+    s.net.keys[k.billingKey] = k;
+    Object.assign(subOf(s, st.sub.id), { billing_key: await sealer.sealText(k.billingKey), key_hash: sha(k.billingKey), key_gone: false, card_label: '먼치카드 ****1234' });
+  }
+  s.T.bj_ambassadors.push({ ...AMB });   // 그 뒤 운영자가 엠베서더를 줌
+  return { s, sub: st.sub.id, order: o.id, payId: o.pay_id, k };
+}
+const orderOf = (s, id) => s.T.bj_orders.find((x) => x.id === id);
+const paidNotes = (s) => s.net.hooks.filter((t) => t.startsWith(AMB_ALBUM_PAID));
+
+test('엠베서더 앨범(amb-album): 카드 등록 전 자동 갱신 첫 회차 새 앨범 신청이 있어도 열림 — 구독 끔(까닭 amb)·신청 정리(NONE)·같은 주소로 앨범 · 포트원에 묻지 않음', async () => {
+  const { s, sub, order } = await waitingAlbumSub();
+  const r = ok(await s.call('mDj', 'amb-album', { label: '먼치', name: '먼치의 추억앨범' }));
+  assert.equal(s.T.bj_albums.length, 1);
+  assert.equal(r.album.name, '먼치의 추억앨범');
+  assert.ok(r.album.site.startsWith('https://xn--'), r.album.site);
+  assert.equal(subOf(s, sub).state, 'canceled');
+  assert.equal(subOf(s, sub).last_error, 'amb');
+  assert.equal(orderOf(s, order).state, 'canceled');
+  assert.equal(orderOf(s, order).pay_channel, 'NONE');
+  assert.equal(s.net.calls.length, 0, '카드를 받은 적 없는 구독은 포트원에 묻지 않음');
+  assert.equal(paidNotes(s).length, 0);
+  // 화면(info)도 끈 까닭 amb
+  const info = ok(await s.call('mDj', 'info'));
+  assert.equal(info.subs.find((x) => x.id === sub).lastError, 'amb');
+});
+
+test('엠베서더 앨범: 카드를 받은 구독의 새 앨범 신청에 결제가 끝났으면(PAID) 정리하지 않고 409 그대로 + 운영자 알림 한 번 · 아무것도 안 바뀜', async () => {
+  const { s, sub, order, payId } = await waitingAlbumSub({ withKey: true });
+  s.net.payments[payId] = payment(orderOf(s, order), { id: payId });
+  const r = await s.call('mDj', 'amb-album', { label: '먼치', name: '먼치의 추억앨범' });
+  assert.equal(r.status, 409);
+  assert.deepEqual(r.body, { ok: false, error: ALBUM_WAITING });
+  assert.equal(s.T.bj_albums.length, 0);
+  assert.equal(subOf(s, sub).state, 'ready');
+  assert.equal(subOf(s, sub).key_gone, false);
+  assert.equal(orderOf(s, order).state, 'pending');
+  assert.equal(orderOf(s, order).pay_channel ?? null, null);
+  assert.equal(deletes(s).length, 0, '카드 등록을 지우지 않음');
+  assert.equal(paidNotes(s).length, 1, '운영자 알림 한 번');
+  // 포트원을 못 물으면(고장) 그대로 409 · 알림 없음(다시 누르면 됨)
+  const { s: s2, sub: sub2, order: o2 } = await waitingAlbumSub({ withKey: true });
+  s2.net.setDown(true);
+  const r2 = await s2.call('mDj', 'amb-album', { label: '먼치' });
+  assert.equal(r2.status, 409);
+  assert.deepEqual(r2.body, { ok: false, error: ALBUM_WAITING });
+  assert.equal(subOf(s2, sub2).state, 'ready');
+  assert.equal(orderOf(s2, o2).state, 'pending');
+  assert.equal(paidNotes(s2).length, 0);
+});
+
+test('엠베서더 앨범: 카드를 받은 구독이라도 포트원에 결제가 없으면(404) 끄고(카드 등록 지움) 신청 정리 → 열림', async () => {
+  const { s, sub, order, k } = await waitingAlbumSub({ withKey: true });
+  ok(await s.call('mDj', 'amb-album', { label: '먼치' }));
+  assert.equal(s.T.bj_albums.length, 1);
+  const sb = subOf(s, sub);
+  assert.equal(sb.state, 'canceled');
+  assert.equal(sb.last_error, 'amb');
+  assert.equal(sb.key_gone, true);
+  assert.equal(deletes(s).length, 1);
+  assert.ok(deletes(s)[0].url.endsWith('/billing-keys/' + encodeURIComponent(k.billingKey)), deletes(s)[0].url);
+  assert.equal(orderOf(s, order).state, 'canceled');
+  assert.equal(orderOf(s, order).pay_channel, 'NONE');
+  assert.equal(paidNotes(s).length, 0);
+});
+
+test('운영자 엠베서더 주기(ops-amb + album): 결제 없는 자동 갱신 첫 회차 새 앨범 신청이 있어도 앨범까지 열림 · 계좌이체 새 앨범 신청이면 전처럼 409', async () => {
+  const { s, sub, order } = await waitingAlbumSub();
+  s.T.bj_ambassadors.length = 0;   // 운영자가 주기 전
+  const r = ok(await s.call('mOp', 'ops-amb', { member: 'mDj', on: true, note: '시험', album: { label: '먼치', name: '먼치의 추억앨범' } }));
+  assert.ok(r.album, JSON.stringify(r));
+  assert.equal(r.albumError, undefined);
+  assert.equal(s.T.bj_albums.length, 1);
+  assert.equal(subOf(s, sub).state, 'canceled');
+  assert.equal(orderOf(s, order).state, 'canceled');
+  // 계좌이체 새 앨범 신청(sub 없음)은 그대로 막음
+  const b = setup({ now: NOW, ents: ENTS, ambs: [] });
+  ok(await b.call('mDj', 'order', { plan: 'album', months: 1, newAlbum: { label: '먼치', name: '먼치 추억앨범' } }));
+  const no = await b.call('mOp', 'ops-amb', { member: 'mDj', on: true, album: { label: '먼치' } });
+  assert.equal(no.status, 409);
+  assert.deepEqual(no.body, { ok: false, error: ALBUM_WAITING });
+  assert.equal(b.T.bj_albums.length, 0);
+  assert.equal(b.T.bj_ambassadors.length, 0, '주소가 안 되면 엠베서더도 안 넣음');
+  assert.equal(b.T.bj_orders[0].state, 'pending');
 });

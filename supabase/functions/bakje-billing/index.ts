@@ -1595,6 +1595,48 @@ async function cancelSub(id: string, member: string | null, now: number) {
   if (!got?.[0] && fresh.state !== 'canceled' && fresh.state !== 'stopped') throw fail(409, SUB_BUSY);
   return fresh;
 }
+// 엠베서더 앨범 열기(amb-album·ops-amb — 합침 고침 라운드 1, 검토 7 Minor 6): 새 앨범 신청 검사(newAlbumOf)가 "기다리는 새 앨범 신청"으로 409 이면
+//  그 신청이 자동 갱신 첫 회차(sub 있음)일 때만 sub-cancel 처럼 정리하고 한 번 더 본다(엠베서더는 이용권이 무료라 자동 갱신이 필요 없음).
+//  · 카드를 받은 적 없는 구독(key_gone · 카드 이름 없음)은 결제가 있을 수 없어 바로 끔(cancelSub 가 첫 신청도 정리)
+//  · 카드를 받은 적 있으면 포트원에 물어 결제가 없음(404)·READY·FAILED 일 때만 끄고 정리(dropCard) — 결제가 끝났으면(돈이 들어옴) 정리하지 않고 409 그대로 + 운영자 알림 한 번
+//  · pay_at·pay_channel(NONE 아님)이 이미 있으면 묻지 않고 돈이 들어온 것으로 봄 · 못 물으면(503)·잠금 중(409)이면 그대로 409(알림 없음 — 다시 누르면 됨)
+//  · 계좌이체 새 앨범 신청(sub 없음)은 전처럼 409(운영자가 확인·거절)
+//  · 끈 구독은 last_error 'amb'(renew 가 끈 것과 같은 까닭 글)
+const AMB_ALBUM_PAID = '⚠️ 엠베서더 앨범을 열지 못했어요 — 결제가 들어온 자동 갱신 새 앨범 신청이 있어요';
+async function clearSubAlbumWait(member: string, now: number) {
+  const rows: any[] = await q(db.from('bj_orders').select('*').eq('member', member).eq('state', 'pending').not('want_host', 'is', null).not('sub', 'is', null));
+  let cleared = false;
+  for (const o of rows) {
+    const s: any = await qs(db.from('bj_subs').select(SUB_COLS).eq('id', o.sub).maybeSingle());
+    let paid = Boolean(o.pay_at) || Boolean(o.pay_channel && o.pay_channel !== 'NONE');
+    if (!paid && !(s && s.key_gone === true && !s.card_label)) {
+      let p: any;
+      try { p = await portonePayment(o.pay_id); } catch (e) { if (e instanceof Fail) continue; throw e; }
+      const status = p ? String(p.status || '') : '';
+      if (p && status !== 'READY' && status !== 'FAILED') paid = true;
+    }
+    if (paid) {
+      const body = `${o.nick || 'DJ'} · ${o.want_label || ''} 새 앨범 신청 — 그 신청을 먼저 확인해 주세요(결제를 마치거나 환불).`;
+      await quiet(notifyOps(`${AMB_ALBUM_PAID}\n${body}`, AMB_ALBUM_PAID, body));
+      continue;
+    }
+    if (s && ['ready', 'active', 'failing'].includes(s.state)) {
+      try { await cancelSub(s.id, member, now); } catch (e) { if (e instanceof Fail) continue; throw e; }
+      await q(db.from('bj_subs').update({ last_error: 'amb' }).eq('id', s.id).eq('state', 'canceled'));   // 끈 까닭 — 화면 "엠베서더라서 자동 갱신을 껐어요"
+    }
+    await dropCard(o, now);   // 조건부(기다림 · pay_channel 없음) — cancelSub 가 이미 정리했으면 아무것도 안 바뀜
+    cleared = true;
+  }
+  return cleared;
+}
+async function ambAlbumWant(v: unknown, who: any, now: number) {
+  try { return await newAlbumOf(v, who); }
+  catch (e) {
+    if (!(e instanceof Fail) || e.status !== 409 || e.message !== ALBUM_WAITING) throw e;
+    if (!(await clearSubAlbumWait(who.id, now))) throw e;
+    return await newAlbumOf(v, who);
+  }
+}
 // 카드 바꾸기(설계안 3-5 — sub-key 가 켜진 구독 active·failing 에 새 빌링키를 받음 · 확인 ①은 useKey 가 마침 · 잠금은 sub-key 가 쥐고 옴)
 //  ① 새 키 저장(잠근 채 · 상태가 그대로일 때만 — 같은 빌링키를 다른 구독이 쥐고 있으면 409) · 실패 중(failing)이면 next_at = 지금도 같이
 //  ② 옛 키: 자기 줄에서 뗀 뒤(①) 지금 그 키를 쥔 구독이 하나도 없을 때만 포트원에서 지움(dropLateKey 와 같은 꼴 — 같은 키를 다시 보냈으면 이 줄이 쥐고 있어 안 지움)
@@ -1839,7 +1881,7 @@ async function handle(req: Request, now: number) {
     case 'amb-album': {
       if (!await isAmb(me.id)) throw fail(403, '먼치킨 엠베서더만 할 수 있어요.');
       if ((await ownsOf(me.id)).length) throw fail(400, '이미 추억앨범이 있어요. 내 정보에서 볼 수 있어요.');
-      const want = await newAlbumOf(b, me);
+      const want = await ambAlbumWant(b, me, now);   // 결제 없는 자동 갱신 첫 회차 새 앨범 신청은 정리하고 연다(고침 라운드 1)
       if (!await hit('bjamb:' + me.id, 10, 1)) throw fail(429, '방금 앨범 만들기를 눌렀어요. 10초 뒤에 다시 해 주세요.');
       if ((await ownsOf(me.id)).length) throw fail(400, '이미 추억앨범이 있어요. 내 정보에서 볼 수 있어요.');
       let id = '';
@@ -2061,7 +2103,7 @@ async function handle(req: Request, now: number) {
       if (b.on && b.album != null && !(await ownsOf(id)).length) {
         if (!isObj(b.album)) throw fail(400, '새 추억앨범의 주소 이름을 정해 주세요.');
         const label = labelOf(b.album.label).label;
-        want = await newAlbumOf({ label: b.album.label, name: line(b.album.name, 200) || `${who.nickname || label} 추억앨범` }, who);
+        want = await ambAlbumWant({ label: b.album.label, name: line(b.album.name, 200) || `${who.nickname || label} 추억앨범` }, who, now);   // amb-album 과 같게(고침 라운드 1)
         // 같은 회원에게 거의 동시에 두 번(다른 주소) 보내 앨범이 둘 생기지 않게 — amb-album 과 같은 10초 한도(같은 열쇠)
         if (!await hit('bjamb:' + id, 10, 1)) throw fail(429, '방금 앨범 만들기를 눌렀어요. 10초 뒤에 다시 해 주세요.');
       }
