@@ -1,4 +1,4 @@
--- 2026-11-23 bakje_subs: 이용권 자동 갱신(카드 정기결제 — 함수 bakje-billing v7). 지금 신청 1건·이용권 0 이라 안전. 함수 v7 보다 먼저 적용한다.
+-- 2026-12-07 bakje_subs: 이용권 자동 갱신(카드 정기결제 — 함수 bakje-billing 합침 v20 · health v8). 올린 날: (비어 있음 — 올릴 때 적기). 함수보다 먼저 적용하고 함수는 곧바로 이어 올린다.
 -- schema.sql 맨 끝 구역과 같은 내용(마이그레이션 이름 bakje_subs). 예약 작업(pg_cron bj-renew)은 이 파일에 넣지 않는다(마이그레이션 bakje_renew_cron).
 --  bj_subs: 자동 갱신 하나 = 한 줄. 켜진 자동 갱신(ready·active·failing)은 회원마다 하나(bj_subs_one — 먼치킨 + 추억앨범 묶음이 두 제품을 덮어서 제품마다가 아니라 회원마다).
 --   state ready = 카드 등록 전(하루 지나도 ready 면 예약 작업이 canceled 로 정리) · active = 켜짐 · failing = 결제가 안 돼 다음 날 다시(3번까지)

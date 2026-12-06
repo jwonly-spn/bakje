@@ -568,7 +568,7 @@ create index if not exists bj_op_messages_batch on bj_op_messages(batch) where b
 
 notify pgrst, 'reload schema';
 
--- 2026-11-23 bakje_subs: 이용권 자동 갱신(카드 정기결제 — 함수 bakje-billing v7). 지금 신청 1건·이용권 0 이라 안전. 함수 v7 보다 먼저 적용한다.
+-- 2026-12-07 bakje_subs: 이용권 자동 갱신(카드 정기결제 — 함수 bakje-billing 합침 v20 · health v8). 올린 날: (비어 있음 — 올릴 때 적기). 함수보다 먼저 적용하고 함수는 곧바로 이어 올린다.
 --  bj_subs: 자동 갱신 하나 = 한 줄. 켜진 자동 갱신(ready·active·failing)은 회원마다 하나(bj_subs_one — 먼치킨 + 추억앨범 묶음이 두 제품을 덮어서 제품마다가 아니라 회원마다).
 --   state ready = 카드 등록 전(하루 지나도 ready 면 예약 작업이 canceled 로 정리) · active = 켜짐 · failing = 결제가 안 돼 다음 날 다시(3번까지)
 --   · stopped = 멈춤(기간은 원래 날에 끝남) · canceled = 끔(남은 기간 그대로). 회원이 탈퇴하면 member 는 null(예약 작업이 결제하지 않고 빌링키를 지움).
@@ -615,5 +615,7 @@ update bj_orders set granted = done where state = 'paid' and pay = 'card' and gr
 update bj_settings set value = value || '{"subOn":"off","billChannelKey":""}'::jsonb where key = 'card' and not (value ? 'subOn');
 
 -- [bakje_renew_cron] 예약 작업 bj-renew(자동 갱신, 10분마다) — 여기서는 실행하지 않는다. 적용 차례:
---   1) 마이그레이션 bakje_subs  2) 함수 bakje-billing v7 올리기  3) 마이그레이션 bakje_renew_cron(supabase/migrations/20261207_bakje_renew_cron.sql: 열쇠 bj_renew_cron 만들기 + cron.schedule('bj-renew', …))
+--   1) 마이그레이션 bakje_subs  2) 마이그레이션 bakje_gift  3) 함수 bakje-billing(합침 v20 · health v8) 곧바로 올리기
+--   4) 함수를 올린 직후 위 granted 채우기 update("update bj_orders set granted = done where state = 'paid' and pay = 'card' and granted is null")를 한 번 더(검토 7 Minor 4 — 바뀐 줄 0 이면 끝)
+--   5) 마이그레이션 bakje_renew_cron(supabase/migrations/20261207_bakje_renew_cron.sql: 열쇠 bj_renew_cron 만들기 + cron.schedule('bj-renew', …))
 --   끄려면: select cron.unschedule('bj-renew');

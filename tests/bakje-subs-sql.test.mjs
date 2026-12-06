@@ -79,10 +79,10 @@ const createSubs = () => MIG.find((s) => s.startsWith('create table if not exist
 test('마이그레이션 SQL 문이 schema.sql 끝 구역(bakje_subs)에 같은 차례로 있다(주석 줄 뺀 문장 비교)', () => {
   assert.equal(MIG.length, 13, '마이그레이션 문 13개(표 1 · 색인 3 · 권한 3 · bj_orders 칸 3 · 색인 1 · granted 채우기 1 · 카드 설정 1) — 파일이 없거나 다름');
   const sec = sectionOf(SCHEMA_RAW, 'bakje_subs');
-  assert.ok(sec, 'schema.sql 에 "-- 2026-11-23 bakje_subs:" 구역이 없어요');
+  assert.ok(sec, 'schema.sql 에 "-- 2026-12-07 bakje_subs:" 구역이 없어요');
   assert.deepEqual(statements(sec), MIG);
   assert.equal(sec.split('\n')[0], MIG_RAW.split('\n')[0], '머리 주석 첫 줄이 같다');
-  assert.ok(SCHEMA_RAW.indexOf('\n-- 2026-11-23 bakje_subs:') > SCHEMA_RAW.indexOf('\n-- 2026-11-23 bakje_card_pay:'), 'bakje_card_pay 뒤에');
+  assert.ok(SCHEMA_RAW.indexOf('\n-- 2026-12-07 bakje_subs:') > SCHEMA_RAW.indexOf('\n-- 2026-11-23 bakje_card_pay:'), 'bakje_card_pay 뒤에');
   // 머리 주석에 설계안 7장 뜻(ready · 회원마다 하나 · 앱 쪽 AES-GCM)
   const head = MIG_RAW.split('\n').filter((l) => l.startsWith('--')).join('\n');
   for (const w of ['ready', '하루', '회원마다', 'AES-GCM', 'SUB_DATA_KEY']) assert.ok(head.includes(w), '머리 주석에 ' + w);
