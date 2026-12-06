@@ -884,3 +884,79 @@ test('ready 의 첫 결제가 하루 안 404(포트원이 늦게 기록)면 예�
   assert.equal(posts(s).length, 0);
   noSecrets(s, keys);
 });
+
+// ================= 웹훅 비밀 값 둘(합침 고침 라운드 1 B) =================
+//  PORTONE_WEBHOOK_SECRET(실연동)·PORTONE_WEBHOOK_SECRET_TEST(테스트) 중 있는 것으로 확인 — 하나라도 맞으면 통과 · 둘 다 틀리면 401 · 둘 다 없으면 503
+//  맞은 열쇠 종류와 결제·카드 등록 채널(LIVE·TEST)이 다르면 처리는 그대로 + 기록 한 줄(값은 안 남김)
+const TEST_HOOK_SECRET = 'whsec_' + Buffer.from('portone-test-webhook-secret-for-test-only').toString('base64');
+const TEST_WORDS = [TEST_HOOK_SECRET, TEST_HOOK_SECRET.slice('whsec_'.length), 'portone-test-webhook-secret-for-test-only'];
+const KIND_LOG = '비밀 값으로 맞았는데 채널은';
+
+test('비밀 값 둘: 실연동·테스트 어느 열쇠로 서명해도 통과 · 테스트 열쇠로 LIVE 결제가 오면 처리하고 기록 한 줄 · 테스트 열쇠만 있어도 됨', async () => {
+  // 둘 다 있음 — 실연동 열쇠(LIVE 결제) → 기록 없음
+  const a = await cardOrder({ env: { PORTONE_WEBHOOK_SECRET_TEST: TEST_HOOK_SECRET } });
+  a.s.net.payments[a.pid] = payment(a.o);
+  assert.deepEqual(ok(await a.s.hook(PAID, { paymentId: a.pid })), { ok: true });
+  assert.equal(row(a.s, a.o.id).state, 'paid');
+  assert.equal(a.s.logs.filter((l) => l.includes(KIND_LOG)).length, 0);
+  // 둘 다 있음 — 테스트 열쇠 · 결제 채널은 LIVE → 그대로 처리 + 기록 한 줄
+  const b = await cardOrder({ env: { PORTONE_WEBHOOK_SECRET_TEST: TEST_HOOK_SECRET } });
+  b.s.net.payments[b.pid] = payment(b.o);
+  assert.deepEqual(ok(await b.s.hook(PAID, { paymentId: b.pid }, { secret: TEST_HOOK_SECRET })), { ok: true });
+  assert.equal(row(b.s, b.o.id).state, 'paid');
+  assert.deepEqual(b.s.logs.filter((l) => l.includes(KIND_LOG)), ['portone 웹훅: 테스트 비밀 값으로 맞았는데 채널은 LIVE — 그대로 처리했어요 Transaction.Paid']);
+  // 테스트 열쇠만 있음(실연동 비밀 값 없음) → 테스트 열쇠 서명은 통과 · 실연동 열쇠 서명은 401
+  const c = await cardOrder({ env: { PORTONE_WEBHOOK_SECRET: undefined, PORTONE_WEBHOOK_SECRET_TEST: TEST_HOOK_SECRET } });
+  c.s.net.payments[c.pid] = payment(c.o);
+  const live = await c.s.hook(PAID, { paymentId: c.pid });
+  assert.equal(live.status, 401);
+  assert.equal(row(c.s, c.o.id).state, 'pending');
+  assert.deepEqual(ok(await c.s.hook(PAID, { paymentId: c.pid }, { secret: TEST_HOOK_SECRET })), { ok: true });
+  assert.equal(row(c.s, c.o.id).state, 'paid');
+  // 한쪽 모양이 달라도 다른 쪽으로 됨(모양이 다른 비밀 값 이름만 기록)
+  const d = await cardOrder({ env: { PORTONE_WEBHOOK_SECRET: 'whsec_!!!!', PORTONE_WEBHOOK_SECRET_TEST: TEST_HOOK_SECRET } });
+  d.s.net.payments[d.pid] = payment(d.o);
+  assert.deepEqual(ok(await d.s.hook(PAID, { paymentId: d.pid }, { secret: TEST_HOOK_SECRET })), { ok: true });
+  assert.equal(row(d.s, d.o.id).state, 'paid');
+  assert.ok(d.s.logs.some((l) => l.includes('비밀 값 PORTONE_WEBHOOK_SECRET 모양이 달라요')));
+  for (const x of [a, b, c, d]) noSecrets(x.s, [], TEST_WORDS);
+});
+
+test('비밀 값 둘: 둘 다 틀린 열쇠면 401(DB 는 하루 한 번 알림만 · 포트원 없음) · 둘 다 없으면 503(DB·포트원 없음 · 기록은 이름만)', async () => {
+  const a = await cardOrder({ env: { PORTONE_WEBHOOK_SECRET_TEST: TEST_HOOK_SECRET } });
+  a.s.net.payments[a.pid] = payment(a.o);
+  const n = spy(a.s);
+  const r = await a.s.hook(PAID, { paymentId: a.pid }, { secret: OTHER_SECRET });
+  assert.equal(r.status, 401);
+  assert.deepEqual(r.body, { ok: false });
+  assert.deepEqual(n.rpcs, ['bj401:hook'], '하루 한 번 세기만');
+  assert.ok(n.tables.every((x) => ['bj_members', 'bj_push_subs', 'bj_orders'].includes(x)), '알림 보내기가 읽는 표만: ' + n.tables.join(','));
+  assert.equal(a.s.net.calls.length, 0);
+  assert.equal(row(a.s, a.o.id).state, 'pending');
+  for (const env of [{ PORTONE_WEBHOOK_SECRET: undefined }, { PORTONE_WEBHOOK_SECRET: '', PORTONE_WEBHOOK_SECRET_TEST: '' }, { PORTONE_WEBHOOK_SECRET: 'whsec_', PORTONE_WEBHOOK_SECRET_TEST: 'whsec_!!!!' }]) {
+    const t = await cardOrder({ env });
+    t.s.net.payments[t.pid] = payment(t.o);
+    const m = spy(t.s);
+    for (const secret of [WEBHOOK_SECRET, TEST_HOOK_SECRET]) {
+      const x = await t.s.hook(PAID, { paymentId: t.pid }, { secret });
+      assert.equal(x.status, 503, JSON.stringify(env));
+      assert.deepEqual(x.body, { ok: false });
+    }
+    assert.equal(m.db, 0);
+    assert.equal(t.s.net.calls.length, 0);
+    assert.equal(row(t.s, t.o.id).state, 'pending');
+    assert.ok(t.s.logs.some((l) => l.includes('PORTONE_WEBHOOK_SECRET·PORTONE_WEBHOOK_SECRET_TEST')), '기록: 비밀 값 이름만');
+    noSecrets(t.s, [], TEST_WORDS);
+  }
+  noSecrets(a.s, [], TEST_WORDS);
+});
+
+test('비밀 값 둘: 실연동 열쇠로 TEST 채널 구독의 카드 지움(BillingKey.Deleted)이 오면 그대로 처리(멈춤 + 알림) + 기록 한 줄', async () => {
+  const { s, keys } = await prep(NOW, { subs: [['sactive00001', 'mDj', { channel: 'TEST', test_only: true }]], env: { PORTONE_WEBHOOK_SECRET_TEST: TEST_HOOK_SECRET } });
+  s.net.keys[keys[0].billingKey].status = 'DELETED';
+  assert.deepEqual(ok(await s.hook('BillingKey.Deleted', { billingKey: keys[0].billingKey })), { ok: true });
+  assert.equal(subOf(s, 'sactive00001').state, 'stopped');
+  assert.equal(said(s, KEY_GONE_HEAD).length, 1);
+  assert.deepEqual(s.logs.filter((l) => l.includes(KIND_LOG)), ['portone 웹훅: 실연동 비밀 값으로 맞았는데 채널은 TEST — 그대로 처리했어요 BillingKey.Deleted']);
+  noSecrets(s, keys, TEST_WORDS);
+});

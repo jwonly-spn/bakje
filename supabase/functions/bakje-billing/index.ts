@@ -1682,7 +1682,9 @@ async function swapKey(sub: any, key: string, hash: string, info: any, ch: any, 
 // ── 포트원 웹훅(v7 과제 6 — 설계안 6-4 · 계획 R3): POST /bakje-billing/portone-hook ──
 // 회원 로그인 없이 열리는 길이라 서명이 맞기 전엔 신청·구독 표와 포트원을 하나도 부르지 않는다: 본문 크기(413) → 비밀 값(503) → 머리말·시각·서명(401) → 그다음에만 본문을 푼다.
 //  (401 이면 denied — 종류만 기록 + 하루 한 번 운영자 알림: fp_hit 한 번과 알림 보내기만 · 전체 검토 고침 3)
-//  서명(Standard Webhooks): 글 = `${webhook-id}.${webhook-timestamp}.${본문 그대로}` · HMAC-SHA256 · 열쇠 = 비밀 값 PORTONE_WEBHOOK_SECRET(앞의 whsec_ 를 떼고 base64 를 풂)
+//  서명(Standard Webhooks): 글 = `${webhook-id}.${webhook-timestamp}.${본문 그대로}` · HMAC-SHA256 · 열쇠 = 비밀 값(앞의 whsec_ 를 떼고 base64 를 풂)
+//   · 비밀 값 둘(합침 고침 라운드 1 B): PORTONE_WEBHOOK_SECRET(실연동 LIVE)·PORTONE_WEBHOOK_SECRET_TEST(테스트 TEST) 중 있는 것으로 모두 계산 — 하나라도 맞으면 통과,
+//     둘 다 없거나 모양이 다르면 503(전과 같음) · 맞은 열쇠 종류와 그 결제·카드 등록의 채널(LIVE·TEST)이 다르면 처리는 그대로 하고 기록 한 줄(hookKindCheck)
 //   · webhook-signature 는 빈칸으로 나뉜 v1,<base64> 여럿 — 하나라도 같으면 됨(같은 길이 비교 · 포트원이 열쇠를 바꾸는 동안 둘이 옴)
 //   · webhook-timestamp(초)가 지금과 5분 넘게 다르면 401(옛 웹훅 다시 보내기 막음)
 //  본문은 type 과 data.paymentId·data.billingKey 만 믿는다 — 금액·상점·상태는 늘 포트원에 다시 물어 정한다. 같은 웹훅이 몇 번 와도 결과는 한 번(조건부 update · 한 번만 세기).
@@ -1692,6 +1694,25 @@ const HOOK_MAX = 4096, HOOK_SKEW = 5 * 60000;   // 본문 크기(handle 과 같�
 const HOOK_CANCEL = '↩️ 카드 결제가 취소됐어요 — 이용 기간은 그대로예요';
 const HOOK_KEY_GONE = '⚠️ 등록 카드가 지워져 자동 갱신 멈춤';
 const b64 = (buf: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+// 웹훅 비밀 값 둘(종류 · 이름) — 이름만 기록에 남긴다(값은 안 남김)
+const HOOK_SECRETS: [string, string][] = [['LIVE', 'PORTONE_WEBHOOK_SECRET'], ['TEST', 'PORTONE_WEBHOOK_SECRET_TEST']];
+const hookKey = (s: string) => { try { const k = Uint8Array.from(atob(s.replace(/^whsec_/, '')), (ch) => ch.charCodeAt(0)); return k.length ? k : null; } catch { return null; } };
+// 맞은 비밀 값 종류와 채널이 다를 때 기록 한 줄(처리는 이미 끝남 — 이 확인이 실패해도 답은 그대로). 처리하는 type 넷만 본다(모르는 type 은 DB 를 안 부름).
+//  결제 번호·카드 등록 번호·비밀 값은 기록하지 않는다.
+async function hookKindCheck(kind: string, type: string, data: any) {
+  try {
+    const t = (v: unknown) => (typeof v === 'string' ? v : '');
+    let ch = '';
+    if ((type === 'Transaction.Paid' || type === 'Transaction.Cancelled' || type === 'Transaction.PartialCancelled') && PAY_ID_RE.test(t(data.paymentId))) {
+      const o: any = await q(db.from('bj_orders').select('pay_channel').eq('pay_id', t(data.paymentId)).eq('pay', 'card').maybeSingle());
+      ch = String(o?.pay_channel || '');
+    } else if (type === 'BillingKey.Deleted' && /^[!-~]+$/.test(line(t(data.billingKey), 200))) {
+      const s: any[] = await qs(db.from('bj_subs').select('channel').eq('key_hash', await sha256hex(line(t(data.billingKey), 200))).limit(1));
+      ch = String(s?.[0]?.channel || '');
+    }
+    if ((ch === 'LIVE' || ch === 'TEST') && ch !== kind) console.log(`portone 웹훅: ${kind === 'LIVE' ? '실연동' : '테스트'} 비밀 값으로 맞았는데 채널은 ${ch} — 그대로 처리했어요`, type);
+  } catch { /* 기록만 — 답은 그대로 */ }
+}
 // 401 을 조용히 두지 않기(전체 검토 고침 3 — 보안 I-3 · DB I2): 값 없이 종류만 한 줄 + 운영자 알림은 하루 한 번(hit bj401:<길> — 밖에서 막 보내도 알림이 쏟아지지 않게).
 //  서명·열쇠·본문 글자는 기록·알림에 넣지 않는다. 알림을 못 보내도(DB·알림 고장) 답은 그대로 401 {ok:false}.
 //  웹훅 비밀 값이 틀렸거나(테스트 값·whsec_ 모양) cron 열쇠 줄이 어긋나면 안전망·자동 결제가 소리 없이 멈추던 것을 운영자가 알게.
@@ -1709,19 +1730,29 @@ async function denied(route: 'hook' | 'renew', kind: string) {
 async function portoneHook(req: Request, now: number) {
   const body = new Uint8Array(await req.arrayBuffer());
   if (body.length > HOOK_MAX) return json(413, { ok: false });
-  const secret = env('PORTONE_WEBHOOK_SECRET');
-  let key: Uint8Array | null = null;
-  try { key = secret ? Uint8Array.from(atob(secret.replace(/^whsec_/, '')), (ch) => ch.charCodeAt(0)) : null; } catch { key = null; }
-  if (!key || !key.length) { console.error('portone 웹훅: 비밀 값 PORTONE_WEBHOOK_SECRET 가 없거나 모양이 달라요'); return json(503, { ok: false }); }
+  const keys: { kind: string; key: Uint8Array }[] = [];
+  for (const [kind, name] of HOOK_SECRETS) {
+    const secret = env(name);
+    if (!secret) continue;
+    const key = hookKey(secret);
+    if (key) keys.push({ kind, key });
+    else console.error(`portone 웹훅: 비밀 값 ${name} 모양이 달라요`);
+  }
+  if (!keys.length) { console.error('portone 웹훅: 비밀 값 PORTONE_WEBHOOK_SECRET·PORTONE_WEBHOOK_SECRET_TEST 가 둘 다 없거나 모양이 달라요'); return json(503, { ok: false }); }
   const id = req.headers.get('webhook-id') || '', ts = req.headers.get('webhook-timestamp') || '', sigs = req.headers.get('webhook-signature') || '';
   if (!id || !sigs || !/^[0-9]+$/.test(ts)) return denied('hook', '머리말');
   if (!(Math.abs(now - Number(ts) * 1000) <= HOOK_SKEW)) return denied('hook', '시각');
-  const hmac = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const want = b64(await crypto.subtle.sign('HMAC', hmac, cat(enc.encode(`${id}.${ts}.`), body)));
-  let good = false;
-  for (const part of sigs.split(' ')) {   // 맞는 것을 찾아도 끝까지 봄(어느 자리가 맞는지 시간으로 드러나지 않게)
+  const signed = cat(enc.encode(`${id}.${ts}.`), body);
+  const wants: string[] = [];
+  for (const k of keys) {
+    const hmac = await crypto.subtle.importKey('raw', k.key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    wants.push(b64(await crypto.subtle.sign('HMAC', hmac, signed)));
+  }
+  let good = '';   // 맞은 열쇠 종류(LIVE·TEST)
+  for (const part of sigs.split(' ')) {   // 맞는 것을 찾아도 끝까지 봄(어느 자리·어느 열쇠가 맞는지 시간으로 드러나지 않게)
     const i = part.indexOf(',');
-    if (i > 0 && part.slice(0, i) === 'v1' && sameText(part.slice(i + 1), want)) good = true;
+    if (!(i > 0 && part.slice(0, i) === 'v1')) continue;
+    for (let n = 0; n < wants.length; n++) if (sameText(part.slice(i + 1), wants[n]) && !good) good = keys[n].kind;
   }
   if (!good) return denied('hook', '서명');
   let b: any = null;
@@ -1738,6 +1769,7 @@ async function portoneHook(req: Request, now: number) {
     console.error('portone 웹훅', type, e.status);
     return json(503, { ok: false });
   }
+  await hookKindCheck(good, type, data);
   return json(200, { ok: true });
 }
 // Transaction.Paid: 그 결제 번호의 카드 신청을 finishCard(포트원 조회 답으로만 — 기다림이면 paid·test, 취소·거절한 신청이면 lateCard 환불 알림 한 번, 끝난 신청은 그대로)
