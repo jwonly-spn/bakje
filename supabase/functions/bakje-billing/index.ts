@@ -359,7 +359,8 @@ async function tempPassOf(member: string, now: number) {
       .order('sent', { ascending: true }).limit(1)),
     q(db.from('bj_orders').select('id').eq('member', member).eq('pay', 'bank').in('state', ['rejected', 'canceled']).not('sent', 'is', null).limit(1))]);
   if (!wait.length || ended.length) return 0;
-  const until = Number(wait[0].sent) + TEMP_MS;
+  // 12월에 "입금했어요" 한 신청도 1/1 0시부터 48시간(검토 고침 Minor 4 — 1/1 전 48시간은 무료 기간이라 쓸모없음)
+  const until = Math.max(Number(wait[0].sent), PAID_FROM) + TEMP_MS;
   return until > now ? until : 0;
 }
 const ALBUM_BETA = '추억앨범은 지금 베타 테스트 중이라 아직 신청할 수 없어요. 추후 공개할게요.';

@@ -96,6 +96,21 @@ test('운영자·엠베서더 답은 그대로(temp 칸 없음) · 추억앨범 
   assert.equal(t.T.bj_entitlements.length, 0, '이용권 줄을 만들지 않음');
 });
 
+test('12월에 "입금했어요" 하고 1/1 까지 확인 못 받은 신청 → 1/1 0시 + 48시간까지(12월 sent + 48시간이 아님) · 48시간 되는 순간 끝', async () => {
+  const JAN = Date.parse('2027-01-01T00:00:00+09:00');
+  const sent = JAN - 11 * DAY;
+  const s = setup({ now: JAN + H, orders: [order({ sent, created: sent - H })] });
+  assert.deepEqual(pick(await pass(s)), { active: true, until: JAN + 48 * H, temp: true, tempUntil: JAN + 48 * H });
+  assert.equal(ok(await s.call('mDj', 'info')).tempUntil, JAN + 48 * H);
+  s.setNow(JAN + 48 * H - 1);
+  assert.equal((await pass(s)).active, true);
+  s.setNow(JAN + 48 * H);
+  assert.deepEqual(pick(await pass(s)), { active: false, until: null, temp: undefined, tempUntil: undefined });
+  // 12/31 23시에 누른 분도 1/1 0시 + 48시간(23시 + 48시간 아님)
+  const late = setup({ now: JAN + H, orders: [order({ sent: JAN - H, created: JAN - 2 * H })] });
+  assert.equal((await pass(late)).tempUntil, JAN + 48 * H);
+});
+
 test('고침 라운드 2(검토 8 Important 1): "입금했어요"를 47시간마다 다시 보내도 sent 는 처음 한 번 — 첫 sent + 48시간에서 끝 · 운영자 알림 한 번 · 현금영수증은 처음 것', async () => {
   const s = setup({ now: NOW });
   const o = ok(await s.call('mDj', 'order', { plan: 'munchkin', months: 1 })).order;
