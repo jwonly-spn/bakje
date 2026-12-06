@@ -28,7 +28,7 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
-const VERSION = 9, BUCKET = 'bakje', PREFIX = 'BAKJE/1', BOT_PREFIX = 'JUN-LIVE-BAKJE/1';
+const VERSION = 10, BUCKET = 'bakje', PREFIX = 'BAKJE/1', BOT_PREFIX = 'JUN-LIVE-BAKJE/1';
 const LEGACY = 'hanijun', ALBUM_RE = /^[a-z][a-z0-9-]{1,30}$/, HOST_RE = /^[a-z0-9.-]{3,253}$/;
 // 가입·신청 중심 주소(먼치킨.com — 앨범이 아니라 bj_hosts 에 없다). 카카오·sso 가 돌아갈 곳, 로그인 표를 받을 곳으로 늘 받는다.
 const CENTER_HOST = 'xn--s22bu18a0ub.com', CENTER = new Set([CENTER_HOST, 'www.' + CENTER_HOST]);
@@ -114,18 +114,28 @@ const getMeta = async (album: string, key: string) => ((await q(db.from('bj_meta
 const setMeta = (album: string, key: string, value: unknown) => q(db.from('bj_meta').upsert({ album, key, value }, { onConflict: 'album,key' }));
 
 // ---- 앨범 ----
-const albumCache = new Map<string, { at: number; row: any }>();
+// ==== 시험이 따로 읽는 곳(앨범 기억) 시작 ====
+// 시험: tests/bakje-album-cache.test.mjs 가 이 사이만 잘라 가짜 DB 로 돌린다(db · q · fail · ALBUM_RE 는 시험이 넣음).
+// 앨범 줄 1분 기억. 먼치킨 엠베서더(2026-11-28): 주인 중 엠베서더(bj_ambassadors)가 있으면 결제 끝나는 날이 지나도 시범처럼 검사하지 않는다(paid_until 을 비운 것처럼).
+//  DB 의 paid_until 은 그대로 — 엠베서더를 풀면(줄을 지우면) 1분(이 기억) 안에 원래대로.
+//  v10(합침 고침 라운드 1 — 1/1 미리 해 보기 ③-8): 끝난 것으로 판단할 때마다 기억과 상관없이 엠베서더를 본다 — 예전엔 줄을 읽을 때만 봐서,
+//   끝나기 직전에 기억한 엠베서더 앨범이 0시 뒤 최대 1분 글 올리기가 막혔다. 엠베서더 답은 그 기억 자리에 함께 둔다(같은 1분 — 끝난 뒤 처음 볼 때 한 번 묻는다).
+//   기억한 줄은 바꾸지 않고 엠베서더면 paid_until 만 비운 사본을 준다.
+const albumCache = new Map<string, { at: number; row: any; amb?: boolean }>();
 async function albumRow(id: unknown, now: number, fresh = false) {
   if (typeof id !== 'string' || !ALBUM_RE.test(id)) throw fail(400, '앨범이 올바르지 않아요.');
-  const c = albumCache.get(id);
-  if (!fresh && c && now - c.at < 60000) return c.row;
-  const row: any = await q(db.from('bj_albums').select('id,name,state,paid_until').eq('id', id).maybeSingle());
-  if (!row) throw fail(404, '없는 앨범이에요.');
-  // 먼치킨 엠베서더(2026-11-28): 주인 중 엠베서더(bj_ambassadors)가 있으면 결제 끝나는 날이 지나도 시범처럼 검사하지 않는다(paid_until 을 비운 것처럼).
-  //  DB 의 paid_until 은 그대로 — 엠베서더를 풀면(줄을 지우면) 1분(이 캐시) 안에 원래대로.
-  if (row.paid_until && Number(row.paid_until) < now && await ambOwned(id)) row.paid_until = null;
-  albumCache.set(id, { at: now, row });
-  return row;
+  let c = albumCache.get(id);
+  if (fresh || !c || now - c.at >= 60000) {
+    const row: any = await q(db.from('bj_albums').select('id,name,state,paid_until').eq('id', id).maybeSingle());
+    if (!row) throw fail(404, '없는 앨범이에요.');
+    c = { at: now, row };
+    albumCache.set(id, c);
+  }
+  if (c.row.paid_until && Number(c.row.paid_until) < now) {
+    if (c.amb === undefined) c.amb = await ambOwned(id);
+    if (c.amb) return { ...c.row, paid_until: null };
+  }
+  return c.row;
 }
 async function ambOwned(album: string) {
   const own: any = await q(db.from('bj_album_owners').select('member').eq('album', album));
@@ -133,6 +143,7 @@ async function ambOwned(album: string) {
   const amb: any = await q(db.from('bj_ambassadors').select('member').in('member', own.map((o: any) => o.member)).limit(1));
   return Boolean(amb?.length);
 }
+// ==== 시험이 따로 읽는 곳(앨범 기억) 끝 ====
 // 보기만: readonly 앨범 · 결제 끝나는 날(paid_until)이 지난 앨범(비우면 시범 — 검사 안 함)
 const writable = (a: any) => { if (a.state !== 'active' || (a.paid_until && Number(a.paid_until) < Date.now())) throw fail(403, READONLY); };
 // 주소: 한글 주소도 퓨니코드 소문자로(new URL 이 바꿔 준다)
