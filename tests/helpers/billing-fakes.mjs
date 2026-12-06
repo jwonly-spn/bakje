@@ -132,7 +132,7 @@ const SUB_STATES = ['ready', 'active', 'failing', 'stopped', 'canceled'];
 const ORDER_STATES = ['pending', 'paid', 'rejected', 'canceled', 'test'];
 const okIn = (v, list) => v == null || list.includes(v);   // check 는 null 이면 통과(not null 은 따로)
 const CHECKS = {
-  bj_orders: (r) => okIn(r.state, ORDER_STATES) && okIn(r.pay, ['bank', 'card']) && okIn(r.plan, ['munchkin', 'album', 'bundle', 'add-album', 'add-munchkin'])
+  bj_orders: (r) => okIn(r.state, ORDER_STATES) && okIn(r.pay, ['bank', 'card', 'gift']) && okIn(r.plan, ['munchkin', 'album', 'bundle', 'add-album', 'add-munchkin'])
     && (r.months == null || (r.months >= 0 && r.months <= 12)) && (r.amount == null || r.amount >= 0) && okIn(r.receipt_kind, ['personal', 'business']),
   bj_subs: (r) => okIn(r.plan, ['munchkin', 'album', 'bundle']) && okIn(r.months, [1, 12]) && (r.amount == null || r.amount > 0) && okIn(r.state, SUB_STATES)
 };

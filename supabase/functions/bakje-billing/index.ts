@@ -83,6 +83,8 @@
 //       · munchkin-pass 는 엠베서더에게 renew 를 싣지 않음 · amb-album·ops-amb 앨범 열기는 결제 없는 자동 갱신 첫 회차(새 앨범) 신청을 정리하고 연다(돈이 들어온 것이면 409 + 알림)
 //  ⑧ 이용권 선물(합침 고침 라운드 1 — 1월 1일 미리 해 보기 ③-3 · 시즌 2 1등 상): 운영자 ops-gift {member, months 1|12, note?, key} → 먼치킨 이용권만 ·
 //     금액 0 · pay 'gift' 신청 줄(바로 paid) + grantOrder(1/1 전이면 1/1 부터) · 같은 key 두 번이면 한 번 · 막힌·없는 회원 400. 표: 마이그레이션 20261207_bakje_gift(pay 'gift').
+//  ⑨ 입금 확인 전 임시 이용권(고침 라운드 1 D — 사용자 12/6 밤): 1/1 뒤 munchkin-pass 가 "입금했어요" 한 먼치킨 계좌이체 신청의 가장 이른 sent + 48시간까지 active(temp·tempUntil)
+//     · info.tempUntil(화면 한 줄) · 한 사람당 한 번(sent 찍힌 거절·취소 신청이 있으면 없음) · 운영자·엠베서더·추억앨범은 그대로 — tempPassOf
 // 주의: MCP 로 올릴 때 백슬래시-u 글자 표기가 풀려 버리므로 이 파일에는 그런 표기를 쓰지 않는다.
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
@@ -342,6 +344,22 @@ async function dropOldMsgs(now: number) {
 
 // 먼치킨 이용 기간이 생기는 신청(먼치킨만·먼치킨 + 추억앨범·먼치킨 추가)
 const MUNCHKIN_PLANS = ['munchkin', 'bundle', 'add-munchkin'];
+// 입금 확인 전 임시 이용권(합침 고침 라운드 1 D — 사용자 12/6 밤 "나 추천대로"): 1/1(PAID_FROM) 뒤에만 · 먼치킨이 든 계좌이체 신청을 "입금했어요"(sent) 하고
+//  기다리는 중이면 그중 가장 이른 sent + 48시간까지 먼치킨(봇·송출)을 먼저 쓴다 → 그때(ms) · 없으면 0. 추억앨범(쓰기·이용권)은 건드리지 않는다.
+//  · 한 사람당 한 번: sent 가 찍힌 채 paid 가 아닌 끝난 계좌이체 신청(거절·취소)이 하나라도 있으면 0(입금 안 하고 눌렀다가 거절된 분은 다시 못 받음)
+//    — 돈을 낸 적이 있는(paid) 분은 다음 계좌이체 때도 받음 · 여러 신청을 겹쳐 눌러도 가장 이른 sent 기준이라 늘어나지 않음
+//  · 운영자가 거절하면 그 다음 물음부터 0(그 신청이 pending 이 아니게 되고, 거절된 sent 신청이 생김)
+const TEMP_MS = 48 * 3600000;
+async function tempPassOf(member: string, now: number) {
+  if (now < PAID_FROM) return 0;
+  const [wait, ended]: any = await Promise.all([
+    q(db.from('bj_orders').select('sent').eq('member', member).eq('state', 'pending').eq('pay', 'bank').in('plan', MUNCHKIN_PLANS).not('sent', 'is', null)
+      .order('sent', { ascending: true }).limit(1)),
+    q(db.from('bj_orders').select('id').eq('member', member).eq('pay', 'bank').in('state', ['rejected', 'canceled']).not('sent', 'is', null).limit(1))]);
+  if (!wait.length || ended.length) return 0;
+  const until = Number(wait[0].sent) + TEMP_MS;
+  return until > now ? until : 0;
+}
 const ALBUM_BETA = '추억앨범은 지금 베타 테스트 중이라 아직 신청할 수 없어요. 추후 공개할게요.';
 const yearOf = (c: any, k: string) => c.year[k] || c.prices[k] * 12;
 const priceOf = (c: any, plan: string, months: number) => (months === 12 ? yearOf(c, plan) : c.prices[plan] * months);
@@ -386,14 +404,15 @@ async function entsFull(member: string) {
   return { ents, albums };
 }
 // newAlbum: 새 추억앨범 신청이면 {label(주소 이름), name(앨범 이름), host(퓨니코드)} — 확인되면 album 에 새 앨범 번호가 들어간다
-// pay(v6) = 'bank'(계좌이체) | 'card'(카드) · payAt = 카드 결제가 끝난 때 · state 'test' = 테스트 결제(실제 결제 아님 — 이용권 없음)
+// pay(v6) = 'bank'(계좌이체) | 'card'(카드) | 'gift'(운영자 선물 — 금액 0 · 고침 라운드 1) · payAt = 카드 결제가 끝난 때 · state 'test' = 테스트 결제(실제 결제 아님 — 이용권 없음)
 // 회원에게 주는 답이라 현금영수증 번호는 넣지 않는다(v7 — 운영자 답은 opsOut)
 // sub·subCycle(v7) = 자동 갱신 회차 신청이면 그 구독 번호·회차(아니면 null)
 const orderOut = (o: any) => ({ id: o.id, plan: o.plan, months: o.months, amount: o.amount, payer: o.payer, album: o.album, state: o.state, created: o.created, sent: o.sent ?? null, done: o.done ?? null, nick: o.nick, until_to: o.until_to ?? null,
-  newAlbum: o.want_host ? { label: o.want_label || '', name: o.want_name || '', host: o.want_host } : null, pay: o.pay === 'card' ? 'card' : 'bank', payAt: o.pay_at ?? null,
+  newAlbum: o.want_host ? { label: o.want_label || '', name: o.want_name || '', host: o.want_host } : null, pay: o.pay === 'card' || o.pay === 'gift' ? o.pay : 'bank', payAt: o.pay_at ?? null,
   sub: o.sub ?? null, subCycle: o.sub_cycle ?? null });
 // 운영자 목록·운영자 동작의 답(v7): orderOut + 현금영수증 번호 전체(운영자가 손택스에 넣는다). 회원에게는 이것을 쓰지 않는다.
-const opsOut = (o: any) => ({ ...orderOut(o), receipt: receiptKindText(o.receipt_kind) && o.receipt_no ? { kind: o.receipt_kind, number: String(o.receipt_no) } : null });
+const opsOut = (o: any) => ({ ...orderOut(o), receipt: receiptKindText(o.receipt_kind) && o.receipt_no ? { kind: o.receipt_kind, number: String(o.receipt_no) } : null,
+  ...(o.pay === 'gift' ? { note: o.note || '' } : {}) });   // 선물 메모는 운영자 답에만(고침 라운드 1)
 
 // ── 현금영수증(v7) ──
 // 계좌이체 "입금했어요" 때 원하면 받는다(선택). number 는 하이픈·빈칸을 빼고 숫자만 남겨 검사·저장한다.
@@ -1871,7 +1890,9 @@ async function handle(req: Request, now: number) {
       // 엠베서더(2026-11-28): 추가 결제 값은 내지 않으니 주지 않고, 이용권은 운영자처럼 그날까지로 보인다(실제 이용권 줄은 그대로 — 풀면 원래대로)
       const addons = amb ? {} : await addonsOf(c, me.id, full.ents, now);
       const ents = amb ? { ...full.ents, munchkin: Math.max(Number(full.ents.munchkin) || 0, ADMIN_UNTIL), album: Math.max(Number(full.ents.album) || 0, ADMIN_UNTIL) } : full.ents;
-      return { ok: true, open: open(c), bank: open(c) ? { bank: c.bank, number: c.number, holder: c.holder } : null, prices: c.prices, year: { munchkin: yearOf(c, 'munchkin'), album: yearOf(c, 'album'), bundle: yearOf(c, 'bundle') }, months: MONTHS, addons, ents, owns, albums, orders: orders.map(orderOut), admin: me.is_admin === true,
+      // 입금 확인 전 임시 이용권(고침 라운드 1 D): 화면 한 줄용 끝(ms) · 없으면 null — ents 는 산 기간 그대로
+      const tempUntil = amb || me.is_admin === true ? 0 : await tempPassOf(me.id, now);
+      return { ok: true, open: open(c), bank: open(c) ? { bank: c.bank, number: c.number, holder: c.holder } : null, prices: c.prices, year: { munchkin: yearOf(c, 'munchkin'), album: yearOf(c, 'album'), bundle: yearOf(c, 'bundle') }, months: MONTHS, addons, ents, owns, albums, orders: orders.map(orderOut), admin: me.is_admin === true, tempUntil: tempUntil > (Number(full.ents.munchkin) || 0) ? tempUntil : null,
         ambassador: amb === true,   // 먼치킨 엠베서더(2026-11-28) — 화면은 "엠베서더 · 무료"로 보이고, 앨범이 없으면 amb-album 칸을 연다
         // albumOpen: 새 추억앨범 신청을 받는지(아니면 베타 — 화면은 안내·미리 보기) · munchkinFrom: 먼치킨 이용권을 받기 시작하는 때(그 전엔 무료)
         // munchkinPaidFrom: 이용권이 있어야 먼치킨을 쓰는 때(그 전엔 무료 — v5)
@@ -1885,7 +1906,7 @@ async function handle(req: Request, now: number) {
     //  renew(v7) = 켜진 자동 갱신(active·failing)이 있으면 {on: true, nextAt, amount(회차 금액), failing} · 없으면 null — 봇 화면 표시용(막을지 판단에는 안 씀)
     case 'munchkin-pass': {
       const [ents, paid, waiting, amb, live]: any = await Promise.all([entsOf(me.id),
-        q(db.from('bj_orders').select('plan').eq('member', me.id).eq('state', 'paid').in('plan', MUNCHKIN_PLANS).order('done', { ascending: false }).limit(1)),
+        q(db.from('bj_orders').select('plan').eq('member', me.id).eq('state', 'paid').neq('pay', 'gift').in('plan', MUNCHKIN_PLANS).order('done', { ascending: false }).limit(1)),   // 선물은 kind 셈에서 뺌
         q(db.from('bj_orders').select('sent').eq('member', me.id).eq('state', 'pending').eq('pay', 'bank').in('plan', MUNCHKIN_PLANS).limit(5)),   // 확인을 기다리는 것은 계좌이체 신청만(v6)
         me.is_admin === true ? false : isAmb(me.id),
         q(db.from('bj_subs').select(SUB_COLS).eq('member', me.id).in('state', ['active', 'failing']).limit(1))]);
@@ -1894,8 +1915,13 @@ async function handle(req: Request, now: number) {
       // 운영자 계정(bj_members.is_admin — needMember 가 이미 읽음)은 늘 이용권이 있다고 답한다(2026-11-23 Ruling: PC 쪽 운영자 판정을 서버로 옮김).
       //  끝나는 때는 bakje 가 받는 가장 먼 날(2100-12-31)과 같은 날 — 이용권 줄(bj_entitlements)은 만들지 않는다
       //  먼치킨 엠베서더(2026-11-28)도 같다(kind bundle — 먼치킨 + 추억앨범 · ambassador true). 풀리면 다음 물음부터 이용권 줄대로.
-      const until = me.is_admin === true || amb ? ADMIN_UNTIL : Number(ents.munchkin) || 0, plan = paid?.[0]?.plan;
-      return { ok: true, active: until > now, until: until || null, kind: until ? (amb || (plan && plan !== 'munchkin') ? 'bundle' : 'munchkin') : null,
+      const real = me.is_admin === true || amb ? ADMIN_UNTIL : Number(ents.munchkin) || 0, plan = paid?.[0]?.plan;
+      // 입금 확인 전 임시 이용권(고침 라운드 1 D): 산 기간이 그보다 짧을 때만 until 을 늘리고 temp·tempUntil 을 더함(옛 봇은 until·active 만 읽어도 됨)
+      //  · 운영자·엠베서더는 그대로(묻지 않음) · 산 기간이 임시 끝보다 길면 temp 칸 없음(이미 쓰는 이용권이라 "임시"로 보이지 않게)
+      const tempUntil = me.is_admin === true || amb ? 0 : await tempPassOf(me.id, now);
+      const temp = tempUntil > real;
+      const until = temp ? tempUntil : real;
+      return { ok: true, active: until > now, until: until || null, kind: until ? (amb || (plan && plan !== 'munchkin') ? 'bundle' : 'munchkin') : null, ...(temp ? { temp: true, tempUntil } : {}),
         // 엠베서더는 결제하지 않으니(차례가 오면 renew-run 이 끔) renew 를 싣지 않는다 — 봇 자동 갱신 띠가 "곧 결제"를 보이지 않게(고침 라운드 1 Minor 2)
         from: PAID_FROM, now, free: now < PAID_FROM, waiting: waiting.length, sent: waiting.some((o: any) => Boolean(o.sent)), renew: amb ? null : renew, ...(amb ? { ambassador: true } : {}) };
     }
@@ -2153,6 +2179,45 @@ async function handle(req: Request, now: number) {
         }
       }
       return { ok: true, member: await memberRow(id), ...(album ? { album } : {}), ...(albumError ? { albumError } : {}) };
+    }
+    // 이용권 선물(합침 고침 라운드 1 — 1/1 미리 해 보기 ③ #3, 시즌 2 1등 등): {member, months: 1 | 12, note?, key} → {order, until, member, again?}
+    //  먼치킨 이용권만 · 돈 없이(amount 0 · pay 'gift') · 신청 줄을 바로 paid 로 넣고 grantOrder 로 늘림(1/1 전이면 1/1 부터 셈 — 계좌이체 확인과 같은 셈)
+    //  · key(화면이 창을 열 때 만든 11자 — 성공할 때까지 같은 값)로 신청 번호 'o'+key → 두 번 눌러도·답이 끊겨 다시 보내도 선물은 한 번(again true · 늘리지 않음)
+    //  · granted 를 조건부로 채운 요청만 늘림(동시에 두 번 와도 한 번) — 늘리다 실패하면 granted 를 비우고 503(같은 key 로 다시 누르면 그때 늘림)
+    //  · 막힌 계정·탈퇴(회원 없음) → 400 · 확인할 것(pay bank)·현금영수증·카드 확인·예약 작업 다시 늘리기(pay card)에 안 섞임 · 메모는 운영자 답(opsOut)에만
+    case 'ops-gift': {
+      const id = typeof b.member === 'string' ? b.member : '';
+      const months = Number(b.months);
+      if (months !== 1 && months !== 12) throw fail(400, '기간을 골라 주세요.');
+      const key = typeof b.key === 'string' && /^[a-z0-9]{11}$/.test(b.key) ? b.key : '';
+      if (!key) throw fail(400, '선물 번호가 올바르지 않아요. 창을 닫고 다시 해 주세요.');
+      const who: any = id ? await q(db.from('bj_members').select('id,nickname,state').eq('id', id).maybeSingle()) : null;
+      if (!who) throw fail(400, '회원을 찾을 수 없어요(탈퇴했을 수 있어요).');
+      if (who.state === 'banned') throw fail(400, '이용이 막힌 계정에는 선물할 수 없어요.');
+      const oid = 'o' + key;
+      const row = { id: oid, member: id, nick: who.nickname || '', plan: 'munchkin', months, amount: 0, payer: '', album: null, created: now, until_to: null,
+        state: 'paid', done: now, pay: 'gift', note: line(b.note, 100) };
+      const put = await db.from('bj_orders').insert(row);
+      let again = false;
+      if (put.error) {
+        if (put.error.code !== '23505') { console.error('이용권 선물', put.error.code); throw fail(503, BROKEN); }
+        const had: any = await q(db.from('bj_orders').select('*').eq('id', oid).maybeSingle());
+        if (!had || had.pay !== 'gift' || had.member !== id) throw fail(409, '선물 번호가 겹쳤어요. 창을 닫고 다시 해 주세요.');
+        again = true;
+      }
+      // 늘리기는 granted 를 채운 요청 하나만(처음 · 앞서 늘리다 실패해 비어 있는 것)
+      const claim: any[] = await q(db.from('bj_orders').update({ granted: now }).eq('id', oid).eq('pay', 'gift').is('granted', null).select('*'));
+      let until: any = null;
+      if (claim?.[0]) {
+        try { until = (await grantOrder(claim[0], now)).until.munchkin ?? null; }
+        catch (e) {
+          await quiet(Promise.resolve(db.from('bj_orders').update({ granted: null }).eq('id', oid).eq('granted', now)));
+          throw e;
+        }
+      }
+      if (until == null) until = (await entsOf(id)).munchkin ?? null;
+      const o: any = await q(db.from('bj_orders').select('*').eq('id', oid).maybeSingle());
+      return { ok: true, order: opsOut(o || row), until, member: await memberRow(id), ...(again && !claim?.[0] ? { again: true } : {}) };
     }
     // 운영자 메시지 보내기(v17): {member, body} → {msg}. 글은 msgBody 로 다듬는다(줄바꿈은 둠 · 1~500자). 봇은 다음 report(5분 안) 때 받는다.
     case 'ops-msg-send': {
