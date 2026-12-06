@@ -85,6 +85,8 @@
 //     금액 0 · pay 'gift' 신청 줄(바로 paid) + grantOrder(1/1 전이면 1/1 부터) · 같은 key 두 번이면 한 번 · 막힌·없는 회원 400. 표: 마이그레이션 20261207_bakje_gift(pay 'gift').
 //  ⑨ 입금 확인 전 임시 이용권(고침 라운드 1 D — 사용자 12/6 밤): 1/1 뒤 munchkin-pass 가 "입금했어요" 한 먼치킨 계좌이체 신청의 가장 이른 sent + 48시간까지 active(temp·tempUntil)
 //     · info.tempUntil(화면 한 줄) · 한 사람당 한 번(sent 찍힌 거절·취소 신청이 있으면 없음) · 운영자·엠베서더·추억앨범은 그대로 — tempPassOf
+//     · sent 는 처음 한 번만 찍는다(고침 라운드 2 — 검토 8 Important 1: 다시 보내면 sent 가 새로 찍혀 임시 이용권이 48시간씩 계속 늘던 것)
+//  고침 라운드 2(검토 8): sub-key again 길도 새로 결제하기 직전 엠베서더면 결제 없이 끔(Minor 1) · 1년 할인 셈(boughtYearly)에서 선물 뺌(Minor 2)
 // 주의: MCP 로 올릴 때 백슬래시-u 글자 표기가 풀려 버리므로 이 파일에는 그런 표기를 쓰지 않는다.
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
@@ -380,9 +382,10 @@ function addonQuote(c: any, plan: string, ents: Record<string, number>, now: num
   return { amount, until: end, days, perMonth: Math.round(perMonth), yearly };
 }
 // 가진 이용권을 마지막으로 1년치로 샀는지(마지막 확인된 일반 신청 기준)
+//  운영자 선물(pay gift)은 빼고 "돈 내고 산 마지막 이용권" 기준(고침 라운드 2 — 검토 8 Minor 2: 1년치를 산 DJ 가 1개월 선물을 받으면 추가 값이 달마다 기준으로 올라가던 것)
 async function boughtYearly(member: string, product: string) {
   const plans = Object.keys(PLANS).filter((k) => !ADDON[k] && PLANS[k].products.includes(product));
-  const r: any = await q(db.from('bj_orders').select('months').eq('member', member).eq('state', 'paid').in('plan', plans).order('done', { ascending: false }).limit(1));
+  const r: any = await q(db.from('bj_orders').select('months').eq('member', member).eq('state', 'paid').neq('pay', 'gift').in('plan', plans).order('done', { ascending: false }).limit(1));
   return r?.[0]?.months === 12;
 }
 async function addonsOf(c: any, member: string, ents: Record<string, number>, now: number) {
@@ -1254,6 +1257,12 @@ async function useKey(sub: any, key: string, given: unknown, me: any, now: numbe
     try { p = await portonePayment(o.pay_id); } catch (e) { if (e instanceof Fail) return answer('pending', o, SUB_PAY_WAIT); throw e; }
     if (p) r = await finishCard(o, now, p);
   }
+  // 앞서 받은 키인데 앞 결제가 없음(again · p 없음 — 고침 라운드 2, 검토 8 Minor 1): 새로 결제하기 직전 엠베서더면 결제하지 않고 끈다(처음 등록 길과 같음 —
+  //  첫 회차 신청 정리 · 붙인 키는 포트원에서 지움 · 까닭 'amb' · 400 SUB_AMB). 처음 받은 키는 위에서 이미 봤다.
+  if (!r && again && await isAmb(me.id)) {
+    await firstFailed(s1, o, key, 'amb', '먼치킨 엠베서더 — 결제하지 않음', now);
+    throw fail(400, SUB_AMB);
+  }
   if (!r) {   // 새로 결제할 때만: 회차 금액 = min(동의한 금액, 지금 가격) — 준비 중(0)이면 결제하지 않음(계획 P8)
     const charge = subCharge(s1, c);
     if (!charge) { await firstFailed(s1, o, key, 'price', '이용권 준비 중 — 결제하지 않음', now); return answer('failed', o, NOT_READY); }
@@ -1971,14 +1980,20 @@ async function handle(req: Request, now: number) {
       return { ok: true, state: r.state, order: orderOut(r.order), ...(r.message ? { message: r.message } : {}) };
     }
     // "입금했어요" — 운영자에게 알림. 현금영수증(v7): receipt {kind, number} 를 함께 보내면 저장(선택 — 없으면 전과 같음, 번호가 틀리면 400 이고 아무것도 안 바뀜)
+    //  sent 는 처음 한 번만 찍는다(고침 라운드 2 — 검토 8 Important 1): 이미 보낸 신청이면 아무것도 안 바꾸고 그대로 ok(운영자 알림도 다시 안 감 · 현금영수증도 처음 것 그대로)
+    //   — 임시 이용권(tempPassOf)이 "가장 이른 sent + 48시간"이라, 다시 보낼 때마다 sent 를 새로 찍으면 계속 늘어났다
     case 'sent': {
       const receipt = receiptOf(b.receipt);
       const set = receipt ? { sent: now, receipt_kind: receipt.kind, receipt_no: receipt.number } : { sent: now };
       // q() 는 DB 오류를 통째로 console 에 적는다 — 번호가 기록에 남지 않게 여기서는 오류 번호만 적는다
-      const { data: r, error } = await db.from('bj_orders').update(set).eq('id', String(b.id || '')).eq('member', me.id).eq('state', 'pending').eq('pay', 'bank').select('*');   // 카드 신청은 받지 않는다(v6)
+      const { data: r, error } = await db.from('bj_orders').update(set).eq('id', String(b.id || '')).eq('member', me.id).eq('state', 'pending').eq('pay', 'bank').is('sent', null).select('*');   // 카드 신청은 받지 않는다(v6)
       if (error) { console.error('입금했어요', error.code || ''); throw fail(503, BROKEN); }
       const o = r?.[0];
-      if (!o) throw fail(404, '신청을 찾을 수 없어요.');
+      if (!o) {
+        const had: any = await q(db.from('bj_orders').select('*').eq('id', String(b.id || '')).eq('member', me.id).eq('state', 'pending').eq('pay', 'bank').not('sent', 'is', null).maybeSingle());
+        if (had) return { ok: true, order: orderOut(had) };   // 이미 보냄 — 그대로
+        throw fail(404, '신청을 찾을 수 없어요.');
+      }
       const fresh = o.want_host ? `\n📚 새 추억앨범 · ${o.want_label}.먼치킨.com` : '';
       const slip = receiptNote(o);
       await notifyOps(`💸 입금했어요\n${o.nick || '(닉네임 없음)'} · ${PLANS[o.plan].name} ${periodText(o)}${fresh}\n금액 ${won(o.amount)} · 입금자명 ${o.payer}${slip}\n운영자 앱에서 확인해 주세요.`,

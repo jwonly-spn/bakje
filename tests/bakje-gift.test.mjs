@@ -155,3 +155,21 @@ test('마이그레이션 20261207_bakje_gift: 첫 줄 머리말 · schema.sql �
   // 1/1 0시 + 30일 = 한국 1/31 0시(이 시험의 기준 값)
   assert.equal(JAN31, PAID_FROM + 30 * DAY);
 });
+
+// 고침 라운드 2(검토 8 Minor 2): 1년 할인 셈(boughtYearly)은 선물을 빼고 "돈 내고 산 마지막 이용권" 기준
+test('고침 라운드 2: 1년치를 산 DJ 에게 1개월 선물 → 추억앨범 추가 값은 여전히 1년 기준(한 달 2,500원) · 선물만 받은 분은 달마다 기준', async () => {
+  const s = setup({ now: AFTER_JAN, ents: [{ member: 'mDj', product: 'munchkin', until: AFTER_JAN + 300 * DAY }],
+    orders: [{ id: 'oyear0000001', member: 'mDj', nick: '밤톨', plan: 'munchkin', months: 12, amount: 30000, payer: '밤톨1234', created: AFTER_JAN - 60 * DAY, state: 'paid', done: AFTER_JAN - 60 * DAY, pay: 'bank' }] });
+  const a1 = ok(await s.call('mDj', 'info')).addons['add-album'];
+  assert.equal(a1.yearly, true);
+  ok(await s.call('mOp', 'ops-gift', { member: 'mDj', months: 1, key: KEY }));
+  const a2 = ok(await s.call('mDj', 'info')).addons['add-album'];
+  assert.equal(a2.yearly, true, '선물을 받아도 1년 기준 그대로');
+  assert.equal(a2.perMonth, a1.perMonth);
+  assert.equal(a2.until, a1.until + 30 * DAY, '날은 선물만큼 늘어남');
+  // 1년 선물만 받은 분(돈 낸 신청 없음)은 달마다 기준 — 회사가 덜 받지 않는 쪽
+  const g = setup({ now: AFTER_JAN });
+  ok(await g.call('mOp', 'ops-gift', { member: 'mDj', months: 12, key: KEY2 }));
+  const a3 = ok(await g.call('mDj', 'info')).addons['add-album'];
+  assert.equal(a3.yearly, false);
+});

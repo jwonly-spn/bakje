@@ -95,3 +95,26 @@ test('운영자·엠베서더 답은 그대로(temp 칸 없음) · 추억앨범 
   assert.equal(info.ents.album ?? null, null);
   assert.equal(t.T.bj_entitlements.length, 0, '이용권 줄을 만들지 않음');
 });
+
+test('고침 라운드 2(검토 8 Important 1): "입금했어요"를 47시간마다 다시 보내도 sent 는 처음 한 번 — 첫 sent + 48시간에서 끝 · 운영자 알림 한 번 · 현금영수증은 처음 것', async () => {
+  const s = setup({ now: NOW });
+  const o = ok(await s.call('mDj', 'order', { plan: 'munchkin', months: 1 })).order;
+  const first = ok(await s.call('mDj', 'sent', { id: o.id }));
+  assert.equal(first.order.sent, NOW);
+  for (let i = 1; i <= 3; i++) {
+    s.setNow(NOW + i * 47 * H);
+    const again = ok(await s.call('mDj', 'sent', { id: o.id, receipt: { kind: 'personal', number: '010-1234-5678' } }));
+    assert.equal(again.order.sent, NOW, '다시 보내도 sent 그대로');
+    const p = await pass(s);
+    if (i === 1) assert.deepEqual(pick(p), { active: true, until: NOW + 48 * H, temp: true, tempUntil: NOW + 48 * H }, '47시간 뒤에도 끝은 첫 sent + 48시간');
+    else assert.deepEqual(pick(p), { active: false, until: null, temp: undefined, tempUntil: undefined }, `${i * 47}시간 뒤엔 끝남`);
+  }
+  const row = s.T.bj_orders.find((x) => x.id === o.id);
+  assert.equal(row.sent, NOW);
+  assert.equal(row.receipt_kind ?? null, null, '다시 보낸 현금영수증은 저장 안 함(처음 것 그대로)');
+  assert.equal(s.net.hooks.filter((t) => t.includes('입금했어요')).length, 1, '운영자 알림은 처음 한 번만');
+  // 남의 신청·카드 신청·끝난 신청은 전처럼 404
+  assert.equal((await s.call('mEtc', 'sent', { id: o.id })).status, 404);
+  ok(await s.call('mOp', 'ops-reject', { id: o.id, note: '입금 없음' }));
+  assert.equal((await s.call('mDj', 'sent', { id: o.id })).status, 404);
+});

@@ -299,3 +299,40 @@ test('운영자 엠베서더 주기(ops-amb + album): 결제 없는 자동 갱�
   assert.equal(b.T.bj_ambassadors.length, 0, '주소가 안 되면 엠베서더도 안 넣음');
   assert.equal(b.T.bj_orders[0].state, 'pending');
 });
+
+// 고침 라운드 2(검토 8 Minor 1): 앞서 받은 키(첫 결제 답이 끊김 — 결제 없음)로 ready 에 남은 구독을, 그사이 엠베서더가 된 뒤 같은 카드로 다시 sub-key 하면
+//  포트원 조회가 "결제 없음"이어도 새로 결제하지 않고 끈다(처음 등록 길과 같음 — 400 SUB_AMB · 첫 회차 신청 정리 · 키 지움 · 까닭 amb)
+test('고침 라운드 2: again 길 — 앞 결제 없음 + 엠베서더 → 결제 없이 끔(400) · 결제 POST 는 처음 끊긴 한 번뿐 · 엠베서더 아니면 전처럼 결제', async () => {
+  for (const amb of [true, false]) {
+    const s = setup({ now: NOW, card: SUB_LIVE });
+    const st = ok(await s.call('mDj', 'sub-start', { plan: 'munchkin', months: 1, start: 'pay', agree: true, agreeVer: 'sub-1' }));
+    const k = billingKey({ billingKey: 'billing-key-r2amb' + (amb ? '1' : '2'), issueId: st.issue.issueId, customer: { id: 'mDj', name: { full: PAYER.name }, phoneNumber: PAYER.phone, email: PAYER.email } });
+    s.net.keys[k.billingKey] = k;
+    s.net.chargeWith(() => 'LOST_NONE');
+    const r1 = ok(await s.call('mDj', 'sub-key', { id: st.sub.id, billingKey: k.billingKey }));
+    assert.equal(r1.state, 'pending');
+    const sub1 = s.T.bj_subs.find((x) => x.id === st.sub.id);
+    assert.deepEqual([sub1.state, sub1.key_gone], ['ready', false], '키만 붙은 채 ready');
+    s.net.chargeWith(null);
+    if (amb) s.T.bj_ambassadors.push({ ...AMB, since: NOW });
+    s.setNow(NOW + 60000);
+    const r2 = await s.call('mDj', 'sub-key', { id: st.sub.id, billingKey: k.billingKey });
+    const posts = s.net.calls.filter((c) => c.method === 'POST' && c.url.endsWith('/billing-key')).length;
+    const sub2 = s.T.bj_subs.find((x) => x.id === st.sub.id);
+    const o = s.T.bj_orders.find((x) => x.sub === st.sub.id);
+    if (amb) {
+      assert.equal(r2.status, 400);
+      assert.deepEqual(r2.body, { ok: false, error: AMB_NO });
+      assert.equal(posts, 1, '새로 결제하지 않음');
+      assert.deepEqual([sub2.state, sub2.last_error, sub2.key_gone, sub2.billing_key], ['canceled', 'amb', true, null]);
+      assert.equal(k.status, 'DELETED', '붙였던 키는 포트원에서 지움');
+      assert.deepEqual([o.state, o.pay_channel], ['canceled', 'NONE']);
+      assert.equal(s.T.bj_entitlements.length, 0, '기간 그대로');
+    } else {
+      assert.equal(r2.status, 200);
+      assert.equal(r2.body.state, 'active');
+      assert.equal(posts, 2, '엠베서더 아니면 전처럼 새로 결제');
+      assert.equal(sub2.state, 'active');
+    }
+  }
+});

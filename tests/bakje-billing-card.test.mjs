@@ -964,7 +964,7 @@ test('현금영수증: DB 오류가 나도 console 에는 오류 번호만(번�
     const update = b.update;
     b.update = (v) => {
       if (!('sent' in v)) return update(v);
-      const fake = { eq: () => fake, select: () => Promise.resolve({ data: null, error: { code: '23514', message: 'new row violates check constraint', details: `Failing row contains (${o.id}, ${PHONE})` } }) };
+      const fake = { eq: () => fake, is: () => fake, select: () => Promise.resolve({ data: null, error: { code: '23514', message: 'new row violates check constraint', details: `Failing row contains (${o.id}, ${PHONE})` } }) };
       return fake;
     };
     return b;
