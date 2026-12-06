@@ -16,6 +16,7 @@
 //  운영자 앱(정기결제 Task 11 — /bakje/ops/?mock=ops-subs · ?mock=ops-subs-0): 서버 v7 운영자 동작 답 모양·글 그대로
 //   ops-orders(확인할 것·지난 신청 — 🔁 회차 신청 포함) · ops-subs(counts·subs) · ops-sub-cancel · ops-sub-now · ops-confirm · ops-reject · ops-billing · push-list
 //   · ops-subs = 자동 갱신 넷(오늘 결제 · 실패 중 · 🧪 테스트 · 1년) · ops-subs-0 = 켜진 것 없음 · mock_busy=1 이면 끄기·지금으로가 409(결제 중)
+//   · "회원" 탭(고침 라운드 1 — 이용권 선물 사진용): ops-members = 지어낸 회원 넷(밤톨 DJ · 달무리 리스너 · 먼치 엠베서더 · 운영자) · ops-gift = 서버처럼 먼치킨만 늘림(1/1 전이면 1/1 부터 · 같은 key 한 번)
 //   · 로그인: 아무 아이디·비밀번호 → 운영자(info.admin 은 운영자 앱에서만 true) · 시험용 window.__bjOps = 운영자 가짜 장부(이 페이지 메모리에만)
 //   · 닉네임·입금자명·카드 이름은 모두 지어낸 것(달무리·밤톨·먼치·초코칩 · 달빛카드·별빛카드·구름카드)
 //  전체 검토 고침(11/24): &own=1 = 로그인한 밤톨이 이 앨범(먼치)의 주인(앨범 맨 위 7일 띠 사진용) · 운영자 &late=1 = 달무리의 결제 차례가 2시간 지남(counts.late)
@@ -138,7 +139,12 @@
       opsOrder({ nick: '달무리', done: kstDay(now) - 29 * DAY + 10 * HOUR + 2 * 60000, sub: 'sdalmuri0001', subCycle: 2 }),
       opsOrder({ nick: '초코칩', plan: 'album', done: kstDay(now) - 40 * DAY + 20 * HOUR + 45 * 60000 })],
     billing: { bank: '토스뱅크', number: '1000-0000-0000', holder: '뉴비랩', prices: PRICE, year: YEAR, albumOpen: true },
-    devices: [{ id: 'pabcdefghijk', label: 'iPhone · 2026.11.20 연결', created: now - 4 * DAY, ok: now - 3 * HOUR }]
+    devices: [{ id: 'pabcdefghijk', label: 'iPhone · 2026.11.20 연결', created: now - 4 * DAY, ok: now - 3 * HOUR }],
+    members: [
+      { id: 'mbamtol', nick: '밤톨', how: 'kakao', role: 'dj', admin: false, state: 'active', created: now - 20 * DAY, seen: now - 2 * HOUR, bot: true, studio: true, albums: 1, ents: { munchkin: null, album: null }, amb: null, spoon: [{ nick: '밤톨', tag: 'bamtol' }], botSeen: now - 30 * 60000 },
+      { id: 'mdalmuri', nick: '달무리', how: 'id', role: 'dj', admin: false, state: 'active', created: now - 12 * DAY, seen: now - 5 * HOUR, bot: true, studio: false, albums: 0, ents: { munchkin: Date.parse('2027-01-31T00:00:00+09:00'), album: null }, amb: null, spoon: [{ nick: '달무리', tag: 'dalmuri' }], botSeen: now - 3 * HOUR },
+      { id: 'mmunchi', nick: '먼치', how: 'kakao', role: 'dj', admin: false, state: 'active', created: now - 30 * DAY, seen: now - DAY, bot: true, studio: true, albums: 1, ents: { munchkin: null, album: null }, amb: { since: now - 9 * DAY, note: '' }, spoon: [], botSeen: now - DAY },
+      { id: 'mop', nick: '운영자', how: 'id', role: 'dj', admin: true, state: 'active', created: now - 60 * DAY, seen: now - 60000, bot: true, studio: true, albums: 1, ents: { munchkin: null, album: null }, amb: null, spoon: [], botSeen: now - 60000 }]
   });
   if (OPS && (!st.ops || st.ops.kind !== kind)) st.ops = opsSeed();
   window.__bjOps = st.ops;
@@ -313,6 +319,19 @@
         }
         case 'ops-billing': ops.billing = { ...ops.billing, bank: b.bank, number: b.number, holder: b.holder, prices: b.prices, year: b.year }; save(); return reply({ ok: true, billing: ops.billing });
         case 'push-list': return reply({ ok: true, devices: ops.devices });
+        case 'ops-members': return reply({ ok: true, members: ops.members || [] });
+        case 'ops-gift': {   // 서버 ops-gift 와 같은 답 모양(먼치킨만 · 1/1 전이면 1/1 부터 + 30일·360일 · 같은 key 면 again)
+          const m = (ops.members || []).find((x) => x.id === b.member);
+          if (!m) return reply({ ok: false, error: '회원을 찾을 수 없어요(탈퇴했을 수 있어요).' }, 400);
+          if (m.state === 'banned') return reply({ ok: false, error: '이용이 막힌 계정에는 선물할 수 없어요.' }, 400);
+          const had = ops.recent.find((o) => o.id === 'o' + b.key);
+          if (had) return reply({ ok: true, order: had, until: m.ents.munchkin, member: m, again: true });
+          const until = Math.max(Date.now(), m.ents.munchkin || 0, Date.parse('2027-01-01T00:00:00+09:00')) + (Number(b.months) === 12 ? 360 : 30) * DAY;
+          m.ents = { ...m.ents, munchkin: until };
+          const o = opsOrder({ id: 'o' + b.key, nick: m.nick, months: Number(b.months), amount: 0, pay: 'gift', payAt: null, done: Date.now(), note: String(b.note || '') });
+          ops.recent.unshift(o); save();
+          return reply({ ok: true, order: o, until, member: m });
+        }
       }
       return reply({ ok: false, error: '미리 보기에서 안 되는 요청' }, 400);
     }

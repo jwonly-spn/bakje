@@ -1,5 +1,5 @@
 // 추억앨범 · 입금 확인(운영자 앱) — 아이폰 홈 화면에 추가해서 쓴다. 푸시 알림은 홈 화면 앱에서만 된다(iOS 16.4+).
-// 서버: bakje(회원 로그인) · bakje-billing(입금 목록·확인·알림 기기 · "회원" 탭 — 회원 목록·먼치킨 엠베서더 주기·풀기, 2026-11-28) · bakje-beta(추억앨범 베타테스터 신청 — "베타" 탭) · 자동 갱신 한눈에·대신 끄기("처리한 것" 맨 위 — 정기결제, 2026-12-07 합침). 세션은 이 앱 저장소(localStorage)에만.
+// 서버: bakje(회원 로그인) · bakje-billing(입금 목록·확인·알림 기기 · "회원" 탭 — 회원 목록·먼치킨 엠베서더 주기·풀기, 2026-11-28 · 이용권 선물 ops-gift — 합침 고침 라운드 1) · bakje-beta(추억앨범 베타테스터 신청 — "베타" 탭) · 자동 갱신 한눈에·대신 끄기("처리한 것" 맨 위 — 정기결제, 2026-12-07 합침). 세션은 이 앱 저장소(localStorage)에만.
 'use strict';
 const SB = 'https://aksegkhhugqvvaidgvro.supabase.co/functions/v1/';
 const PLAN = { munchkin: '먼치킨', album: '추억앨범', bundle: '먼치킨 + 추억앨범', 'add-album': '추억앨범 추가', 'add-munchkin': '먼치킨 추가' };
@@ -7,10 +7,12 @@ const STATE = { paid: '확인함', rejected: '거절함', canceled: 'DJ가 취�
 // 카드 결제(포트원 · KG이니시스) 신청은 운영자가 확인할 것이 없어 "확인할 것"에 오지 않는다 — 지난 신청에만 💳 로 보인다.
 //  state test = 테스트 결제(실제 결제 아님, 이용권 없음). 입금자명 자리에는 "카드 결제".
 const isCard = (o) => o.pay === 'card';
-const payerText = (o) => (isCard(o) ? '카드 결제' : o.payer);
+// 운영자 이용권 선물(pay gift — 합침 고침 라운드 1): 돈 없이 바로 늘어남 · 확인할 것에 안 옴 · 처리한 것에 "🎁 선물"(메모는 운영자에게만)
+const isGift = (o) => o.pay === 'gift';
+const payerText = (o) => (isCard(o) ? '카드 결제' : isGift(o) ? '선물' : o.payer);
 // 돈이 들어왔는데 이용권을 주지 않은 카드 신청(취소한 뒤 결제됨 · 금액이 다름): payAt 이 있고 결제됨·테스트가 아님 → 포트원 콘솔에서 환불 확인
 const refundCheck = (o) => isCard(o) && o.payAt && o.state !== 'paid' && o.state !== 'test';
-const stateText = (o) => (refundCheck(o) ? '⚠️ 환불 확인' : isCard(o) && o.state === 'paid' ? '💳 결제됨' : STATE[o.state] || o.state);
+const stateText = (o) => (refundCheck(o) ? '⚠️ 환불 확인' : isCard(o) && o.state === 'paid' ? '💳 결제됨' : isGift(o) ? '🎁 선물' : STATE[o.state] || o.state);
 const app = document.getElementById('app');
 const ls = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
@@ -66,7 +68,10 @@ function icon(name) {
 const meta = (cls, parts) => { const list = parts.filter(Boolean); return list.length ? h('p', { class: 'meta ' + cls }, list.map((t) => h('span', { text: t }))) : null; };
 const won = (n) => Number(n || 0).toLocaleString('ko-KR') + '원';
 const day = (ms) => { const d = new Date(Number(ms)); return `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}.`; };
-const ymd = (ms) => { const d = new Date(Number(ms)); return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`; };   // 좁은 칸용(이용권 끝나는 날)
+const ymd = (ms) => { const d = new Date(Number(ms)); return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`; };   // 좁은 칸용(연결한 날)
+// 끝나는 날 글(합침 고침 라운드 1 — 1/1 미리 해 보기 ③ #6·#12): 이용권·앨범 기간은 "그 순간까지"라 끝 − 1ms 의 한국 날짜로 보인다
+//  (1/1 전 1개월 = 1/31 0시에 끝 → "2027. 1. 30.까지" · 12/31 23:59:59 끝 → "12. 31.") · 폰·PC 시간대와 상관없이 · 먼치킨홈 album.js·app.js·ops.js 같은 글
+const endDay = (ms) => { const d = new Date(Number(ms) - 1 + 9 * 3600000); return `${d.getUTCFullYear()}. ${d.getUTCMonth() + 1}. ${d.getUTCDate()}.`; };
 const mdhm = (ms) => { const d = new Date(Number(ms)); return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const when = (ms) => {
   const s = Math.round((Date.now() - Number(ms)) / 1000);
@@ -76,7 +81,7 @@ const when = (ms) => {
   const d = new Date(Number(ms));
   return `${d.getMonth() + 1}월 ${d.getDate()}일 ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
-const period = (o) => (o.months ? (o.months === 12 ? '1년' : o.months + '개월') : `${day(o.until_to)}까지`);
+const period = (o) => (o.months ? (o.months === 12 ? '1년' : o.months + '개월') : `${endDay(o.until_to)}까지`);
 // 한국 날짜(폰 시간대와 상관없이 — 자동 결제는 한국 시각으로 잡힌다)
 const kday = (ms) => { const d = new Date(Number(ms) + 9 * 3600000); return `${d.getUTCFullYear()}. ${d.getUTCMonth() + 1}. ${d.getUTCDate()}.`; };
 // 자동 갱신 회차 신청이면 "🔁 n회차 · "(정기결제 v7 orderOut.sub·subCycle)
@@ -124,13 +129,22 @@ const beta = (action, extra = {}) => call('bakje-beta', { action, ...extra });
 
 // 확인 창(<dialog>)
 //  fields(2026-11-29 엠베서더 앨범 주소): [{key, label, value, placeholder, suffix, hint, max}] — 있으면 답이 {value: input 칸 글, [key]: 그 칸 글} 모양
-function ask({ title, lines = [], ok = '확인', cancel = '취소', danger = false, input = null, fields = null }) {
+// choice(합침 고침 라운드 1 — 이용권 선물): {key, label, options: [[값, 글]…], value} → 둘 중 하나 고르기(작은 탭 모양 · 라디오) — 답 {value, [key]: 고른 값, …fields}
+function ask({ title, lines = [], ok = '확인', cancel = '취소', danger = false, input = null, fields = null, choice = null }) {
   return new Promise((resolve) => {
     const field = input ? h('input', { class: 'field', type: 'text', placeholder: input, maxlength: '200' }) : null;
+    let picked = choice ? String(choice.value) : '';
+    const seg = choice ? h('div', { class: 'seg small-seg', role: 'radiogroup', 'aria-label': choice.label }) : null;
+    if (seg) for (const [v, label] of choice.options) {
+      const b = h('button', { type: 'button', role: 'radio', class: v === picked ? 'on' : '', 'aria-checked': String(v === picked), text: label,
+        onclick: () => { picked = v; for (const x of seg.children) { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); } } });
+      seg.append(b);
+    }
     const extra = (fields || []).map((f) => ({ ...f, el: h('input', { class: 'field', type: 'text', placeholder: f.placeholder || '', maxlength: String(f.max || 200), value: f.value || '', autocomplete: 'off' }) }));
     const dlg = h('dialog', { class: 'sheet' },
       h('h2', { text: title }),
       ...lines.map((l) => h('p', { lines: l })),
+      seg ? h('div', { class: 'ask-field' }, h('span', { class: 'small', text: choice.label }), seg) : null,
       ...extra.map((f) => h('label', { class: 'ask-field' },
         h('span', { class: 'small', text: f.label }),
         f.suffix ? h('span', { class: 'with-suffix' }, f.el, h('span', { class: 'muted', text: f.suffix })) : f.el,
@@ -139,7 +153,7 @@ function ask({ title, lines = [], ok = '확인', cancel = '취소', danger = fal
       h('div', { class: 'sheet-btns' },
         h('button', { class: 'btn', type: 'button', text: cancel, onclick: () => dlg.close('') }),
         h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), type: 'button', text: ok, onclick: () => dlg.close('ok') })));
-    const answer = () => (fields ? { value: field ? field.value.trim() : '', ...Object.fromEntries(extra.map((f) => [f.key, f.el.value.trim()])) } : (field ? field.value.trim() : true));
+    const answer = () => (fields || choice ? { value: field ? field.value.trim() : '', ...(choice ? { [choice.key]: picked } : {}), ...Object.fromEntries(extra.map((f) => [f.key, f.el.value.trim()])) } : (field ? field.value.trim() : true));
     dlg.addEventListener('close', () => { dlg.remove(); resolve(dlg.returnValue === 'ok' ? answer() : null); });
     document.body.append(dlg);
     dlg.showModal();
@@ -284,7 +298,7 @@ async function confirmPaid(o) {
   try {
     const j = await bill('ops-confirm', { id: o.id });
     const u = j.until || {};
-    const parts = [u.munchkin ? `먼치킨 ${day(u.munchkin)}까지` : '', u.album ? `추억앨범 ${day(u.album)}까지` : ''].filter(Boolean);
+    const parts = [u.munchkin ? `먼치킨 ${endDay(u.munchkin)}까지` : '', u.album ? `추억앨범 ${endDay(u.album)}까지` : ''].filter(Boolean);
     if (j.order?.newAlbum) parts.unshift(`앨범을 만들었어요 · ${j.order.newAlbum.label}.먼치킨.com`);
     toast(`확인했어요 · ${parts.join(' · ') || '기간을 늘렸어요'}`);
     await load();
@@ -309,7 +323,7 @@ function doneView() {
       return h('article', { class: 'card slim' },
         h('div', { class: 'card-top' }, h('span', { class: 'chip ' + (o.state === 'paid' ? 'green' : 'gray'), text: stateText(o) }), h('span', { class: 'muted small', text: o.done ? when(o.done) : '' })),
         h('b', { class: 'slim-title', text: `${won(o.amount)} · ${payerText(o)}` }),
-        meta('muted small', [isCard(o) ? '💳 카드' : '', cycleText(o).replace(/ · $/, '').trim(), o.nick, `${PLAN[o.plan] || o.plan} ${period(o)}`]),
+        meta('muted small', [isCard(o) ? '💳 카드' : '', cycleText(o).replace(/ · $/, '').trim(), o.nick, `${PLAN[o.plan] || o.plan} ${period(o)}`, isGift(o) && o.note ? '메모 ' + o.note : '']),
         o.newAlbum ? h('p', { class: 'muted small', text: newAlbumLine(o) }) : null,
         r ? h('div', { class: 'slim-row' }, h('p', { class: 'muted small', text: receiptText(r) }),
           h('button', { class: 'btn small', type: 'button', text: '번호 복사', 'aria-label': `${receiptText(r)} — 번호 복사`, onclick: () => copyReceipt(r) })) : null);
@@ -661,7 +675,7 @@ function membersView() {
 function memberCard(m) {
   const busy = acting?.id === m.id;
   const uses = [m.bot ? '봇' : '', m.studio ? '송출' : ''].filter(Boolean);
-  const ent = (k, name) => (m.ents?.[k] > Date.now() ? `${name} ${ymd(m.ents[k])}까지` : '');
+  const ent = (k, name) => (m.ents?.[k] > Date.now() ? `${name} ${endDay(m.ents[k])}까지` : '');
   const ents = [ent('munchkin', '먼치킨'), ent('album', '추억앨범')].filter(Boolean);
   const msgBtn = h('button', { class: 'btn', type: 'button', 'aria-label': `${mNick(m)}님에게 메시지 보내기`, onclick: () => composeMsg(m) }, icon('msgs'), ' 메시지');
   let amb = null;
@@ -681,7 +695,38 @@ function memberCard(m) {
     // 앨범 없는 엠베서더(11/29): [추억앨범 열기] — 줄 때 주소를 비웠거나 예전(11/28)에 준 엠베서더
     m.amb && !m.albums && !m.admin ? h('div', { class: 'card-btns one' }, h('button', { class: 'btn tonal', type: 'button', disabled: !!acting, text: busy && acting.kind === 'album' ? '여는 중…' : '추억앨범 열기', onclick: () => setAmb(m, true) })) : null,
     m.state === 'banned' ? h('p', { class: 'error', text: '이용이 막힌 계정이에요.' }) : null,
-    h('div', { class: 'card-btns' + (amb ? ' even' : ' one') }, msgBtn, amb));
+    h('div', { class: 'card-btns' + (amb ? ' even' : ' one') }, msgBtn, amb),
+    // 이용권 선물(합침 고침 라운드 1): 운영자·막힌 계정은 없음(운영자는 늘 무료 · 막힌 계정은 서버도 400)
+    !m.admin && m.state !== 'banned' ? h('div', { class: 'card-btns one' }, h('button', { class: 'btn', type: 'button', disabled: !!acting, 'aria-label': `${mNick(m)}님에게 이용권 선물하기`,
+      text: busy && acting.kind === 'gift' ? '선물하는 중…' : '🎁 이용권 선물', onclick: () => giveGift(m) })) : null);
+}
+// 이용권 선물(합침 고침 라운드 1 — 1/1 미리 해 보기 ③-3 · 시즌 2 1등 등, bakje-billing ops-gift): 먼치킨 이용권만 · 1개월/1년 · 메모 한 줄(운영자만 봄)
+//  돈 없이 바로 늘어나요(1월 1일 전이면 1월 1일부터 셈 — 계좌이체 확인과 같음). 회원의 내 신청·처리한 것에 "🎁 선물".
+//  선물 번호(key 11자)는 그 회원에게 처음 창을 열 때 만들어 성공할 때까지 같은 값 — 답이 끊겨 다시 눌러도 선물은 한 번(서버 again).
+//  서버가 4xx 로 거절하면(아무것도 안 생김) 번호를 버리고 다음에 새로 만든다.
+const GIFT_ALPHA = 'abcdefghijkmnpqrstuvwxyz23456789';
+const giftKeys = new Map();
+const giftKey = (id) => { if (!giftKeys.has(id)) giftKeys.set(id, [...crypto.getRandomValues(new Uint8Array(11))].map((x) => GIFT_ALPHA[x & 31]).join('')); return giftKeys.get(id); };
+async function giveGift(m) {
+  const nick = mNick(m);
+  const got = await ask({ title: `${nick}님에게 이용권을 선물할까요?`, ok: '선물하기',
+    lines: ['먼치킨 이용권을 돈 없이 바로 늘려요. 1월 1일 전에 주면 1월 1일부터 세요.', '회원의 내 신청에 "🎁 선물"로 보여요.'],
+    choice: { key: 'months', label: '먼치킨 이용권 기간', options: [['1', '1개월'], ['12', '1년']], value: '1' },
+    input: '메모(운영자만 봐요, 비워도 돼요)' });
+  if (got == null) return;
+  acting = { id: m.id, kind: 'gift' };
+  render();
+  try {
+    const j = await bill('ops-gift', { member: m.id, months: Number(got.months), key: giftKey(m.id), ...(got.value ? { note: got.value } : {}) });
+    giftKeys.delete(m.id);
+    const i = S.members.findIndex((x) => x.id === m.id);
+    if (i >= 0 && j.member) S.members[i] = j.member;
+    const end = j.until ? ` · 먼치킨 ${endDay(j.until)}까지` : '';
+    toast(j.again ? `이미 선물했어요${end}` : `${nick}님에게 선물했어요${end}`);
+  } catch (err) {
+    if (err.status >= 400 && err.status < 500) giftKeys.delete(m.id);
+    toast(err.message, true);
+  } finally { acting = null; render(); }
 }
 // 앨범 주소 이름 추천(2026-11-29 사용자 "엠베서더 줄 때 앨범도 같이 열어줘"): 닉네임(없으면 스푼 닉네임)에서 한글·영어·숫자만 → 소문자 15자
 //  예) "긴 새벽⸝⸝ ☾" → "긴새벽". 서버 labelOf 가 다시 검사한다(예약어·이미 쓰는 주소 등).

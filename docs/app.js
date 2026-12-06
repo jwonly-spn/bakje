@@ -1607,8 +1607,13 @@ function paintMember() {
 const PLAN_NAME = { munchkin: '먼치킨', album: '추억앨범', bundle: '먼치킨 + 추억앨범', 'add-album': '추억앨범 추가', 'add-munchkin': '먼치킨 추가' };
 const PLAN_STATE = { paid: '확인됐어요', rejected: '거절됐어요', canceled: '취소했어요', test: '테스트 결제(실제 결제 아님)' };
 const wonText = (n) => Number(n || 0).toLocaleString('ko-KR') + '원';
-const dayText = (ms) => { const d = new Date(Number(ms)); return `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}.`; };
-const planPeriod = (o) => (o.months ? (o.months === 12 ? '1년' : o.months + '개월') : `${dayText(o.until_to)}까지`);
+// 끝나는 날 글(합침 고침 라운드 1 — 1/1 미리 해 보기 ③ #6·#12): 이용권·앨범 기간은 "그 순간까지"라 끝 − 1ms 의 한국 날짜로 보인다
+//  (1/1 전 1개월 = 1/31 0시에 끝 → "2027. 1. 30.까지" · 12/31 23:59:59 끝 → "12. 31.") · 폰·PC 시간대와 상관없이 · 먼치킨홈 album.js·app.js·ops.js 같은 글
+const endDay = (ms) => { const d = new Date(Number(ms) - 1 + 9 * 3600000); return `${d.getUTCFullYear()}. ${d.getUTCMonth() + 1}. ${d.getUTCDate()}.`; };
+// 입금 확인 전 임시 이용권(합침 고침 라운드 1 D — 서버 info.tempUntil): "입금했어요" 뒤 48시간 · 1/1 뒤에만 서버가 줌 · 시는 내림(끝보다 늦게 보이지 않게) · 한국 시각
+const tempText = (ms) => { const d = new Date(Number(ms) + 9 * 3600000); return `입금 확인 전에도 ${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 ${d.getUTCHours()}시까지 먼저 쓸 수 있어요.`; };
+const MUNCHKIN_IN = ['munchkin', 'bundle', 'add-munchkin'];   // 먼치킨이 든 신청(서버 MUNCHKIN_PLANS)
+const planPeriod = (o) => (o.months ? (o.months === 12 ? '1년' : o.months + '개월') : `${endDay(o.until_to)}까지`);
 const WAIT_NOTE = '운영자가 직접 확인하고 이용기간이 연장되기까지 최대 24시간이 걸릴 수 있어요.';
 const PAY_BANNER = '유료화는 1월 1일부터이며, 이전에 결제한 내역은 자동으로 1월 1일부터 사용됩니다.';
 const PAID_FROM = Date.parse('2027-01-01T00:00:00+09:00');   // 서버 info.munchkinPaidFrom 이 없을 때만
@@ -2037,7 +2042,8 @@ async function paintPlan(box, pick = { plan: 'munchkin', months: 1 }) {
   const card = info.card || {};
   const kv = (k, ...v) => h('div', { class: 'kv-row' }, h('dt', { text: k }), h('dd', null, ...v));
   const copyBtn = (text, label) => h('button', { class: 'copy-chip', type: 'button', onclick: () => copyLine(text, label) }, '복사');
-  const until = (k) => (ents[k] > now ? h('b', { text: `${dayText(ents[k])}까지` }) : h('span', { class: 'muted', text: '없음' }));
+  const until = (k) => (ents[k] > now ? h('b', { text: `${endDay(ents[k])}까지` }) : h('span', { class: 'muted', text: '없음' }));
+  const temp = Number(info.tempUntil) > now ? Number(info.tempUntil) : 0;   // 입금 확인 전 임시 이용권(고침 라운드 1 D)
   const parts = [];
   // 위 띠(변경-1123): 유료화 전(서버 시각으로 2027-01-01 0시 전)에만
   if ((Number(info.now) || now) < (Number(info.munchkinPaidFrom) || PAID_FROM)) parts.push(h('p', { class: 'notice plan-banner', text: PAY_BANNER }));
@@ -2062,7 +2068,7 @@ async function paintPlan(box, pick = { plan: 'munchkin', months: 1 }) {
   }
   // 먼치킨 엠베서더(2026-11-28 — 운영자가 고른 DJ): 이용권 대신 "엠베서더 · 모두 무료" 한 줄
   parts.push(h('dl', { class: 'kv' }, info.ambassador ? kv('이용권', h('b', { text: AMB_LINE }))
-    : [kv('먼치킨', until('munchkin')), kv('추억앨범', until('album'))]));
+    : [kv('먼치킨', until('munchkin'), temp ? h('span', { class: 'muted small temp-line', text: tempText(temp) }) : null), kv('추억앨범', until('album'))]));
   // 이용 기간 바로 아래 "자동 갱신" 칸(켜는 곳·끄는 곳이 같은 화면·같은 깊이)
   const subBox = subArea(info, again);
   if (subBox) parts.push(subBox);
@@ -2099,7 +2105,7 @@ async function paintPlan(box, pick = { plan: 'munchkin', months: 1 }) {
         kv('계좌', h('span', { class: 'mono', text: bank.number }), copyBtn(bank.number.replace(/[^0-9]/g, ''), '계좌번호')),
         kv('예금주', bank.holder),
         kv('입금자명', h('b', { class: 'mono', text: o.payer }), copyBtn(o.payer, '입금자명'))) : null,
-      o.sent ? h('p', { class: 'notice', lines: `입금했다고 알렸어요. ${WAIT_NOTE}` })
+      o.sent ? h('p', { class: 'notice', lines: `입금했다고 알렸어요. ${WAIT_NOTE}${temp && MUNCHKIN_IN.includes(o.plan) ? ' ' + tempText(temp) : ''}` })
         : h('p', { class: 'field-hint', lines: '이체할 때 받는 분에게 보이는 이름(입금자명)을 위 글자 그대로 적어 주세요. 이체한 뒤 "입금했어요"를 눌러 주세요.' }),
       rc?.el,
       st,
@@ -2124,7 +2130,7 @@ async function paintPlan(box, pick = { plan: 'munchkin', months: 1 }) {
       const have = key === 'add-album' ? '먼치킨' : '추억앨범', add = key === 'add-album' ? '추억앨범' : '먼치킨';
       parts.push(h('section', { class: 'plan-add' },
         h('p', { class: 'plan-order-title', text: `${add} 더하기` }),
-        h('p', { class: 'small', text: `쓰고 있는 ${have}이 끝나는 ${dayText(q.until)}까지 ${add}도 함께 써요(${q.days}일).` }),
+        h('p', { class: 'small', text: `쓰고 있는 ${have}이 끝나는 ${endDay(q.until)}까지 ${add}도 함께 써요(${q.days}일).` }),
         h('p', { class: 'small muted', text: `${add} ${q.yearly ? '1년 값 ÷ 12' : '한 달 값'} = 한 달 ${wonText(q.perMonth)} 기준으로 남은 날만큼` }),
         h('p', { class: 'plan-amount', text: wonText(q.amount) }),
         needAlbum ? h('p', { class: 'field-hint', lines: '추억앨범은 앨범을 연결한 DJ 계정만 신청할 수 있어요. 내 정보 › "DJ 계정으로 이 앨범 관리하기"를 먼저 해 주세요.' }) : null,
@@ -2155,8 +2161,9 @@ async function paintPlan(box, pick = { plan: 'munchkin', months: 1 }) {
     done.map((o) => h('div', { class: 'plan-done-row' },
       // 자동 갱신 회차 신청이면 끝에 "· 🔁 자동 결제"(🔁 는 화면 읽기에서 숨김)
       o.sub ? h('span', null, `${PLAN_NAME[o.plan] || o.plan} ${planPeriod(o)} · ${wonText(o.amount)}${o.pay === 'card' ? ' · 카드' : ''} · `, h('span', { 'aria-hidden': 'true', text: '🔁' }), ' 자동 결제')
+        : o.pay === 'gift' ? h('span', { text: `${PLAN_NAME[o.plan] || o.plan} ${planPeriod(o)} · 🎁 선물` })   // 운영자 이용권 선물(고침 라운드 1 — 돈 없음)
         : h('span', { text: `${PLAN_NAME[o.plan] || o.plan} ${planPeriod(o)} · ${wonText(o.amount)}${o.pay === 'card' ? ' · 카드' : ''}` }),
-      h('span', { class: o.state === 'paid' ? 'ok' : 'muted', text: (o.pay === 'card' && o.state === 'paid' ? '결제했어요' : PLAN_STATE[o.state] || o.state)
+      h('span', { class: o.state === 'paid' ? 'ok' : 'muted', text: (o.pay === 'gift' ? '받았어요' : o.pay === 'card' && o.state === 'paid' ? '결제했어요' : PLAN_STATE[o.state] || o.state)
         + (o.pay === 'card' && o.payAt && o.state !== 'paid' && o.state !== 'test' ? ' (결제한 돈은 돌려 드려요)' : '')   // 취소한 뒤 결제가 들어옴 — 서버가 운영자에게 알림
         + (o.state === 'rejected' && o.note ? ` (${o.note})` : '') })))));
   box.replaceChildren(...parts);
