@@ -1612,6 +1612,8 @@ const wonText = (n) => Number(n || 0).toLocaleString('ko-KR') + '원';
 const endDay = (ms) => { const d = new Date(Number(ms) - 1 + 9 * 3600000); return `${d.getUTCFullYear()}. ${d.getUTCMonth() + 1}. ${d.getUTCDate()}.`; };
 // 입금 확인 전 임시 이용권(합침 고침 라운드 1 D — 서버 info.tempUntil): "입금했어요" 뒤 48시간 · 1/1 뒤에만 서버가 줌 · 시는 내림(끝보다 늦게 보이지 않게) · 한국 시각
 const tempText = (ms) => { const d = new Date(Number(ms) + 9 * 3600000); return `입금 확인 전에도 ${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 ${d.getUTCHours()}시까지 먼저 쓸 수 있어요.`; };
+// 내 정보 이용권 칸의 먼치킨 줄(고침 라운드 2 — 컨트롤러 사진 확인: "없음" 아래 따로 붙은 한 줄이 어긋나 보임 → 줄 자체를 이 글로) · 먼치킨홈 album.js·app.js 같은 글
+const tempRow = (ms) => { const d = new Date(Number(ms) + 9 * 3600000); return `입금 확인 중 · ${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 ${d.getUTCHours()}시까지 먼저 써요`; };
 const MUNCHKIN_IN = ['munchkin', 'bundle', 'add-munchkin'];   // 먼치킨이 든 신청(서버 MUNCHKIN_PLANS)
 const planPeriod = (o) => (o.months ? (o.months === 12 ? '1년' : o.months + '개월') : `${endDay(o.until_to)}까지`);
 const WAIT_NOTE = '운영자가 직접 확인하고 이용기간이 연장되기까지 최대 24시간이 걸릴 수 있어요.';
@@ -2043,7 +2045,7 @@ async function paintPlan(box, pick = { plan: 'munchkin', months: 1 }) {
   const kv = (k, ...v) => h('div', { class: 'kv-row' }, h('dt', { text: k }), h('dd', null, ...v));
   const copyBtn = (text, label) => h('button', { class: 'copy-chip', type: 'button', onclick: () => copyLine(text, label) }, '복사');
   const until = (k) => (ents[k] > now ? h('b', { text: `${endDay(ents[k])}까지` }) : h('span', { class: 'muted', text: '없음' }));
-  const temp = Number(info.tempUntil) > now ? Number(info.tempUntil) : 0;   // 입금 확인 전 임시 이용권(고침 라운드 1 D)
+  const temp = Number(info.tempUntil) > now ? Number(info.tempUntil) : 0;   // 입금 확인 전 임시 이용권(고침 라운드 1 D) — 먼치킨 줄이 "입금 확인 중 · …까지 먼저 써요"(라운드 2)
   const parts = [];
   // 위 띠(변경-1123): 유료화 전(서버 시각으로 2027-01-01 0시 전)에만
   if ((Number(info.now) || now) < (Number(info.munchkinPaidFrom) || PAID_FROM)) parts.push(h('p', { class: 'notice plan-banner', text: PAY_BANNER }));
@@ -2068,7 +2070,7 @@ async function paintPlan(box, pick = { plan: 'munchkin', months: 1 }) {
   }
   // 먼치킨 엠베서더(2026-11-28 — 운영자가 고른 DJ): 이용권 대신 "엠베서더 · 모두 무료" 한 줄
   parts.push(h('dl', { class: 'kv' }, info.ambassador ? kv('이용권', h('b', { text: AMB_LINE }))
-    : [kv('먼치킨', until('munchkin'), temp ? h('span', { class: 'muted small temp-line', text: tempText(temp) }) : null), kv('추억앨범', until('album'))]));
+    : [kv('먼치킨', temp ? h('b', { text: tempRow(temp) }) : until('munchkin')), kv('추억앨범', until('album'))]));
   // 이용 기간 바로 아래 "자동 갱신" 칸(켜는 곳·끄는 곳이 같은 화면·같은 깊이)
   const subBox = subArea(info, again);
   if (subBox) parts.push(subBox);
