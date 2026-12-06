@@ -1637,6 +1637,8 @@ const SUB_SOON = 7 * DAY;                            // 결제 7일 전 알림(�
 const SUB_STOP = '카드 등록을 마치지 못했어요. 다시 해 주세요.';
 const SUB_ENDED_ALL = '자동 갱신이 멈췄어요. 이용 기간은 원래 끝나는 날까지 써요.';
 const SUB_FAILS = '자동 결제가 3번 안 돼 자동 갱신이 멈췄어요. 이용 기간은 원래 끝나는 날까지 써요.';
+// 엠베서더가 된 뒤 남은 구독(2026-12-07 main 합침 — 서버 renew-run 이 결제하지 않고 끔) · 먼치킨.com 과 같은 글
+const SUB_AMB_NOTE = '엠베서더라서 결제하지 않아요. 다음 결제 차례에 자동 갱신이 저절로 꺼져요. 지금 꺼도 돼요.';
 // 멈춘 까닭(서버 lastError) → 글. account·모르는 까닭은 SUB_ENDED_ALL(사전 점검 S3)
 const SUB_STOPPED = { card: SUB_FAILS, customer: SUB_FAILS, price: '이용권 가격이 바뀌어 자동 갱신이 멈췄어요.', album: '추억앨범을 찾을 수 없어 자동 갱신이 멈췄어요.', key: '등록한 카드가 지워져 자동 갱신이 멈췄어요.' };
 // 자동 갱신 화면 상태(메모리에만): on = 결제 칸 체크 · q = sub-quote 답 {[이용권·기간·앨범·start]: {amount, nextAt, soon} | {error}} · note = 보일 글 {text, bad, at: pay(결제 칸)|box(자동 갱신 칸)}
@@ -1793,6 +1795,7 @@ const serverNow = () => (Number(BILL.info?.now) > 0 ? Number(BILL.info.now) + (D
 const monthDay = (ms, year = false) => { const d = new Date(Number(ms) + 9 * 3600000); return `${year ? d.getUTCFullYear() + '년 ' : ''}${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일`; };
 // 결제 7일 안 띠(이용권 창 맨 위 — 유료화 띠 아래)
 function renewSoonBand(info) {
+  if (info?.ambassador === true) return null;   // 엠베서더는 결제하지 않음(차례가 오면 서버가 끔) — 자동 갱신 칸의 안내만
   const s = subNow(info);
   if (!s || s.state !== 'active' || !s.nextAt || serverNow() < s.nextAt - SUB_SOON) return null;
   return h('p', { class: 'notice', role: 'note', lines: `자동 갱신: ${monthDay(s.nextAt)}에 ${wonText(s.charge)}이 결제돼요. 내 정보 › 이용권에서 끌 수 있어요.` });
@@ -1975,7 +1978,9 @@ function subArea(info, again) {
   let body;
   if (live) {
     const off = h('button', { class: 'btn', type: 'button', text: '자동 갱신 끄기', onclick: (e) => busy(e.currentTarget, st, () => subCancel(live, again)) });
-    body = [
+    // 엠베서더가 된 뒤 남은 구독: 결제하지 않고 다음 결제 차례에 서버가 저절로 끔(지금 꺼도 됨) — 카드 바꾸기는 서버가 막아 단추를 뺌(2026-12-07 합침)
+    if (info.ambassador === true) body = [h('p', { class: 'notice', role: 'note', lines: SUB_AMB_NOTE }), st, h('div', { class: 'plan-btns' }, off)];
+    else body = [
       // 실패 띠: 다음 시도 날짜는 서버 nextAt 그대로("내일"은 실패한 날에만 맞아서 — 전체 검토 고침 11 ②)
       live.state === 'failing' && live.nextAt ? h('p', { class: 'notice bad-notice', role: 'note', lines: `${monthDay(live.nextAt - DAY)} 자동 결제가 안 됐어요. ${monthDay(live.nextAt)}에 다시 해요(남은 ${live.triesLeft}번). 카드를 바꿀 수 있어요.` }) : null,
       // "켜짐 · 다음 결제 ○월 ○일 · ○○원 · ○○카드 ****1234" — 상태는 초록 굵게(.ok), 카드 이름은 한 줄로(.nobr)
