@@ -153,6 +153,7 @@ a { color: inherit; }
   :root { --pick-cell: #3d1d2b; --pick-cell-line: #5c2b42; --pick-num: #ff8fb3; --pick-open: #2b2b2b; --pick-blank: #a8a8a8; }
 }
 .pick-slot { margin: 0 0 32px; }
+.renew-top { margin: 20px 0 0; }   /* 앨범 맨 위 결제 7일 전 띠(.notice 그대로 — 자리만 띄움, 전체 검토 고침 9) */
 .pick { border: 1px solid var(--line); border-radius: 16px; background: var(--bg); }
 .pick.live { padding: 20px 22px 22px; box-shadow: 0 6px 24px rgba(255, 48, 64, .07); }
 .pick-in { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
@@ -617,7 +618,7 @@ label, .label { font-size: 13px; font-weight: 600; color: var(--ink); margin-top
 .kv .ok .ic { width: 16px; height: 16px; stroke-width: 2.6; }
 /* 이용권(계좌이체) */
 .plan-box { gap: 12px; }
-.plan-order, .plan-add, .plan-pick, .plan-done { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.plan-order, .plan-add, .plan-pick, .plan-done, .plan-sub { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
 .plan-order { border-color: var(--blue); }
 .plan-order-title { margin: 0; font-weight: 700; font-size: 15px; }
 .plan-amount { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -.02em; }
@@ -790,6 +791,7 @@ label, .label { font-size: 13px; font-weight: 600; color: var(--ink); margin-top
   .pf-actions .btn { width: 100%; }
   .hl { gap: 16px; padding: 0 16px 20px; }
   .pick-slot { margin: 0 12px 18px; }
+  .renew-top { margin: 12px 12px 0; }
   .pick { border-radius: 14px; }
   .pick.live { padding: 14px 14px 16px; }
   .pick-in { gap: 12px; }
@@ -1082,13 +1084,24 @@ label, .label { font-size: 13px; font-weight: 600; color: var(--ink); margin-top
 .payer { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .payer legend { padding: 0; margin: 0 0 2px; font-size: 14px; font-weight: 700; color: var(--ink); }
 .payer label { margin-top: 4px; }
-.plan-order .notice, .plan-add .notice, .plan-pick .notice { margin: 0; }
+.plan-order .notice, .plan-add .notice, .plan-pick .notice, .plan-sub .notice { margin: 0; }
 /* 현금영수증 받기(선택, 2026-11-25) — 계좌이체 입금 화면의 접힌 칸(색·모양은 있던 것: 글 색 --ink-2, 펼침 표시는 사업자 정보 칸과 같은 ▾▴) */
 .receipt summary { display: flex; align-items: center; gap: 4px; min-height: 44px; cursor: pointer; list-style: none; font-size: 14px; font-weight: 600; color: var(--ink-2); }
 .receipt summary::-webkit-details-marker { display: none; }
 .receipt summary::after { content: '▾'; font-size: 10px; }
 .receipt[open] summary::after { content: '▴'; }
 .receipt .payer { padding-bottom: 4px; }
+
+/* 카드 자동 갱신(2026-11-24 정기결제) — 있는 칸(.plan-sub = 이용권 칸과 같은 테두리)·띠·단추 그대로, 간격만:
+   동의 글(체크 상자 아래 .agree 상자 안) · 자동 갱신 칸 글 줄 · 두 단추 같은 크기 · 카드 이름 한 줄 */
+.plan-sub p { margin: 0; }
+.sub-line { font-size: 14px; }   /* "켜짐 · 다음 결제 …"·"꺼짐" — 이용 기간 줄(.kv dd)과 같은 크기(창 .small 의 12px 를 물려받지 않게) */
+.sub-terms { padding: 0 12px 12px; }
+.agree > .sub-terms:only-child { padding-top: 12px; }   /* 자동 갱신만 켜기 창 — 체크 상자 없이 동의 글만 */
+.sub-terms .status { margin: 0; }
+.sub-consent { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0 0 0 18px; font-size: 13px; line-height: 1.6; }
+.plan-btns.even { grid-template-columns: 1fr 1fr; }
+.nobr { white-space: nowrap; }
 
 /* 댓글 DJ(이용권 결제) · 리스너 배지(2026-11-23) — 색은 원래 있던 DJ 보라(.cm-role.role-dj)·회색 배지 그대로 */
 .cm-tag.cm-tag-paid { background: #8b5cf6; color: #fff; }

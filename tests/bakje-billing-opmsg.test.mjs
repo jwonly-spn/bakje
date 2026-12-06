@@ -153,11 +153,11 @@ async function withRandom(v, fn) { const keep = Math.random; Math.random = () =>
 
 // ================= 시험 =================
 
-test('health: opMsg true(그대로 v 7 — 엠베서더처럼 칸만 더함)', async () => {
+test('health: opMsg true(v 8 — 2026-12-07 자동 갱신 합침으로 v 7 → 8)', async () => {
   const s = await setup();
   const j = await (await s.handler(new Request(URL_FN + '/health'))).json();
   assert.equal(j.opMsg, true);
-  assert.equal(j.v, 7);
+  assert.equal(j.v, 8);
 });
 
 test('ops-msg-*: 운영자만(보통 회원 403 · 로그인 안 함 401) — 아무것도 안 생기고 안 지워짐', async () => {
@@ -417,7 +417,8 @@ test('표(마이그레이션 bakje_op_messages_all · schema.sql): batch 칸·�
   const schema = fs.readFileSync(path.join(ROOT, 'supabase', 'schema.sql'), 'utf8').replace(/\r\n/g, '\n');
   for (const re of [/alter table bj_op_messages add column if not exists batch text;/, /create index if not exists bj_op_messages_batch on bj_op_messages\(batch\) where batch is not null;/,
     /alter table bj_op_messages drop column if exists batch;/, /drop index if exists bj_op_messages_batch;/]) { assert.match(sql, re); assert.match(schema, re); }
-  const tail = (s) => s.slice(s.indexOf('alter table bj_op_messages add column if not exists batch text;'));
+  // 그 구역 끝까지(뒤에 다음 구역이 붙어 있으면 그 앞까지 — 2026-12-07 합침: 자동 갱신 bakje_subs 구역이 맨 뒤로 옴)
+  const tail = (s) => { const t = s.slice(s.indexOf('alter table bj_op_messages add column if not exists batch text;')); const z = t.indexOf('\n\n-- 20'); return z < 0 ? t : t.slice(0, z + 1); };
   assert.ok(tail(sql).length > 100);
   assert.equal(tail(schema), tail(sql), 'schema.sql 맨 끝 구역 = 마이그레이션');
 });

@@ -1,5 +1,5 @@
 // 추억앨범 · 입금 확인(운영자 앱) — 아이폰 홈 화면에 추가해서 쓴다. 푸시 알림은 홈 화면 앱에서만 된다(iOS 16.4+).
-// 서버: bakje(회원 로그인) · bakje-billing(입금 목록·확인·알림 기기 · "회원" 탭 — 회원 목록·먼치킨 엠베서더 주기·풀기, 2026-11-28) · bakje-beta(추억앨범 베타테스터 신청 — "베타" 탭). 세션은 이 앱 저장소(localStorage)에만.
+// 서버: bakje(회원 로그인) · bakje-billing(입금 목록·확인·알림 기기 · "회원" 탭 — 회원 목록·먼치킨 엠베서더 주기·풀기, 2026-11-28) · bakje-beta(추억앨범 베타테스터 신청 — "베타" 탭) · 자동 갱신 한눈에·대신 끄기("처리한 것" 맨 위 — 정기결제, 2026-12-07 합침). 세션은 이 앱 저장소(localStorage)에만.
 'use strict';
 const SB = 'https://aksegkhhugqvvaidgvro.supabase.co/functions/v1/';
 const PLAN = { munchkin: '먼치킨', album: '추억앨범', bundle: '먼치킨 + 추억앨범', 'add-album': '추억앨범 추가', 'add-munchkin': '먼치킨 추가' };
@@ -20,7 +20,7 @@ const ls = {
 const TABS = { wait: '확인할 것', done: '처리한 것', beta: '베타테스터', mem: '회원', msgs: '보낸 메시지', set: '설정' };
 const tabOfHash = () => { const k = location.hash.slice(1); return Object.hasOwn(TABS, k) ? k : 'wait'; };
 const S = { session: ls.get('ops_session'), me: null, tab: tabOfHash(), data: null, busy: false, devices: null, beta: null, betaErr: '', members: null, membersErr: '', mFilter: 'all', mQuery: '',
-  msgs: null, msgsErr: '', drafts: {} };
+  msgs: null, msgsErr: '', drafts: {}, subs: null };
 
 // ---------- 작은 도구 ----------
 // 안내 글 줄바꿈(2026-11-23 사용자 "글들이 줄바꿈 없이 난해해 보여"): 글은 그대로 두고 한글 문장 끝(. ? !) 뒤 빈칸에서 줄을 나눈다.
@@ -77,6 +77,10 @@ const when = (ms) => {
   return `${d.getMonth() + 1}월 ${d.getDate()}일 ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 const period = (o) => (o.months ? (o.months === 12 ? '1년' : o.months + '개월') : `${day(o.until_to)}까지`);
+// 한국 날짜(폰 시간대와 상관없이 — 자동 결제는 한국 시각으로 잡힌다)
+const kday = (ms) => { const d = new Date(Number(ms) + 9 * 3600000); return `${d.getUTCFullYear()}. ${d.getUTCMonth() + 1}. ${d.getUTCDate()}.`; };
+// 자동 갱신 회차 신청이면 "🔁 n회차 · "(정기결제 v7 orderOut.sub·subCycle)
+const cycleText = (o) => (o.sub ? (o.subCycle ? `🔁 ${o.subCycle}회차 · ` : '🔁 ') : '');
 // 새 추억앨범 신청(앨범이 없는 DJ 가 먼치킨.com/album 에서): 입금을 확인하면 앨범·주소가 바로 만들어진다
 const newAlbumLine = (o) => (o.newAlbum ? `📚 새 추억앨범 · ${o.newAlbum.label}.먼치킨.com · ${o.newAlbum.name}` : '');
 // 현금영수증(2026-11-25): DJ 가 "입금했어요" 때 적은 번호(서버 ops-orders 만 줌 — 숫자만). 입금을 확인한 뒤 손택스로 발급한다. 없으면 아무것도 안 보임.
@@ -296,18 +300,64 @@ async function reject(o) {
 
 function doneView() {
   const list = S.data?.recent || [];
-  if (!list.length) return h('p', { class: 'empty', text: '아직 처리한 신청이 없어요.' });
   // 한 장: 위 줄 = 상태 · 처리한 때, 아래 = 금액·입금자 · DJ·이용권(전체 폭 — 좁은 오른쪽 칸에서 날짜가 두 줄로 깨지던 것, 11/28)
-  return h('section', { class: 'list' }, list.map((o) => {
-    const r = receiptOf(o);
-    return h('article', { class: 'card slim' },
-      h('div', { class: 'card-top' }, h('span', { class: 'chip ' + (o.state === 'paid' ? 'green' : 'gray'), text: stateText(o) }), h('span', { class: 'muted small', text: o.done ? when(o.done) : '' })),
-      h('b', { class: 'slim-title', text: `${won(o.amount)} · ${payerText(o)}` }),
-      meta('muted small', [isCard(o) ? '💳 카드' : '', o.nick, `${PLAN[o.plan] || o.plan} ${period(o)}`]),
-      o.newAlbum ? h('p', { class: 'muted small', text: newAlbumLine(o) }) : null,
-      r ? h('div', { class: 'slim-row' }, h('p', { class: 'muted small', text: receiptText(r) }),
-        h('button', { class: 'btn small', type: 'button', text: '번호 복사', 'aria-label': `${receiptText(r)} — 번호 복사`, onclick: () => copyReceipt(r) })) : null);
-  }));
+  //  맨 위에 자동 갱신 한 줄·목록(subsView — 정기결제, 2026-12-07 합침) · 자동 갱신 회차 신청은 "🔁 N회차"
+  return h('div', null, subsView(),
+    !list.length ? h('p', { class: 'empty', text: '아직 처리한 신청이 없어요.' })
+    : h('section', { class: 'list' }, list.map((o) => {
+      const r = receiptOf(o);
+      return h('article', { class: 'card slim' },
+        h('div', { class: 'card-top' }, h('span', { class: 'chip ' + (o.state === 'paid' ? 'green' : 'gray'), text: stateText(o) }), h('span', { class: 'muted small', text: o.done ? when(o.done) : '' })),
+        h('b', { class: 'slim-title', text: `${won(o.amount)} · ${payerText(o)}` }),
+        meta('muted small', [isCard(o) ? '💳 카드' : '', cycleText(o).replace(/ · $/, '').trim(), o.nick, `${PLAN[o.plan] || o.plan} ${period(o)}`]),
+        o.newAlbum ? h('p', { class: 'muted small', text: newAlbumLine(o) }) : null,
+        r ? h('div', { class: 'slim-row' }, h('p', { class: 'muted small', text: receiptText(r) }),
+          h('button', { class: 'btn small', type: 'button', text: '번호 복사', 'aria-label': `${receiptText(r)} — 번호 복사`, onclick: () => copyReceipt(r) })) : null);
+    })));
+}
+
+// ---------- 자동 갱신(정기결제 — 서버 bakje-billing v7 ops-subs·ops-sub-cancel·ops-sub-now) ----------
+// "처리한 것" 맨 위: 한 줄(켜진 수·실패 중·오늘 결제 예정) + 켜진 목록(다음 결제가 빠른 차례, 200개까지).
+//  DJ 가 연락으로 해지를 부탁하면 [자동 갱신 끄기]로 대신 끈다. 🧪 테스트 구독만 [다음 결제를 지금으로](다음 자동 결제 차례에 결제).
+//  카드는 가려진 이름(cardLabel)만 — 빌링키·결제하는 분 이름·연락처는 서버가 주지 않는다.
+function subsView() {
+  const d = S.subs;
+  if (!d) return null;   // 아직 불러오지 않음
+  if (d.error) return h('h2', { class: 'sub-sum error', text: `🔁 자동 갱신을 불러오지 못했어요 · ${d.error}` });
+  const c = d.counts || {};
+  // 결제 늦음(서버 counts.late — 결제 차례가 15분 넘게 지났는데 아직 켜짐·실패 중: 예약 작업이 멈췄거나 밀림 · 전체 검토 고침 6) — 있을 때만 붙임
+  const sum = h('h2', { class: 'sub-sum', text: `🔁 자동 갱신 ${c.on || 0}명 · 실패 중 ${c.failing || 0} · 오늘 결제 예정 ${c.today || 0}${c.late > 0 ? ` · ⚠️ 결제 늦음 ${c.late}` : ''}` });
+  if (!d.subs?.length) return sum;
+  return [sum, h('div', { class: 'group' }, d.subs.map(subRow))];
+}
+
+function subRow(s) {
+  const failing = s.state === 'failing';
+  return h('div', { class: 'dev sub-row' },
+    h('div', null,
+      h('b', { text: `${won(s.charge)} · ${s.nick || '(닉네임 없음)'}` }),
+      h('p', { class: 'muted small', text: `${PLAN[s.plan] || s.plan} ${period(s)}${s.cardLabel ? ' · ' + s.cardLabel : ''}` }),
+      s.nextAt ? h('p', { class: 'muted small', text: `다음 결제 ${kday(s.nextAt)}` }) : null),
+    h('div', { class: 'right' },
+      h('span', { class: 'chip ' + (failing ? 'gray' : 'green'), text: failing ? `⚠️ 실패 ${s.tries}번` : '켜짐' }),
+      s.testOnly ? h('span', { class: 'chip gray', text: STATE.test }) : null),
+    h('div', { class: 'sub-btns' },
+      h('button', { class: 'btn small', type: 'button', text: '자동 갱신 끄기', onclick: () => cancelSub(s) }),
+      s.testOnly ? h('button', { class: 'btn small', type: 'button', text: '다음 결제를 지금으로', onclick: (e) => subNow(s, e.currentTarget) }) : null));
+}
+
+async function cancelSub(s) {
+  const yes = await ask({ title: '자동 갱신을 끌까요?', danger: true, ok: '자동 갱신 끄기', cancel: '닫기',
+    lines: [`${s.nick || 'DJ'} · ${PLAN[s.plan] || s.plan} ${period(s)} · ${won(s.charge)}`, '다음 결제부터 멈추고 등록한 카드도 지워요.', '남은 이용 기간은 그대로예요.', '다시 켜려면 DJ가 새로 켜야 해요.'] });
+  if (!yes) return;
+  try { await bill('ops-sub-cancel', { id: s.id }); toast('자동 갱신을 껐어요'); } catch (err) { toast(err.message, true); }
+  await reload();
+}
+
+async function subNow(s, btn) {
+  btn.disabled = true;
+  try { await bill('ops-sub-now', { id: s.id }); toast('다음 결제를 지금으로 바꿨어요 · 10분 안에 결제돼요'); } catch (err) { toast(err.message, true); btn.disabled = false; }
+  await reload();
 }
 
 // ---------- 추억앨범 베타테스터(bakje-beta) ----------
@@ -902,7 +952,11 @@ async function load(manual = false) {
     const withBeta = S.tab === 'beta' || !S.beta;
     const [ok, betaOk] = await Promise.all([
       (async () => {
-        try { S.data = await bill('ops-orders'); setBadge(); return true; }
+        try {
+          // 자동 갱신 목록은 따로 받아(안 되면 그 자리에 까닭 한 줄) 신청 목록이 막히지 않게(정기결제 — 2026-12-07 합침)
+          const [orders, subs] = await Promise.all([bill('ops-orders'), bill('ops-subs').catch((err) => ({ error: err.message }))]);
+          S.data = orders; S.subs = subs; setBadge(); return true;
+        }
         catch (err) { if (err.status !== 401) toast(err.message, true); return false; }
       })(),
       withBeta ? loadBeta() : true,
@@ -935,6 +989,8 @@ function loadBeta() {
   })();
   return betaLoading;
 }
+// 운영자가 바꾼 뒤 다시 읽기 — 그 전에 시작한 불러오기(1분마다)가 있으면 끝난 뒤 새로
+async function reload() { if (loading) await loading; await load(); }
 function setBadge() {
   const n = (S.data?.waiting || []).filter((o) => o.sent).length;
   try { n ? navigator.setAppBadge?.(n) : navigator.clearAppBadge?.(); } catch {}
@@ -944,7 +1000,7 @@ async function loadDevices() {
   if (S.tab === 'set') render();
 }
 function signOut() {
-  S.session = null; S.me = null; S.data = null; S.devices = null; S.beta = null; S.betaErr = ''; S.members = null; S.membersErr = ''; S.msgs = null; S.msgsErr = ''; S.drafts = {};
+  S.session = null; S.me = null; S.data = null; S.subs = null; S.devices = null; S.beta = null; S.betaErr = ''; S.members = null; S.membersErr = ''; S.msgs = null; S.msgsErr = ''; S.drafts = {};
   ls.set('ops_session', null);
   render();
 }

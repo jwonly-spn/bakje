@@ -1,202 +1,17 @@
 // 함수 bakje-billing 카드 결제(포트원 V2 · KG이니시스) 시험: node --test tests/bakje-billing-card.test.mjs
 // index.ts 의 "시험이 따로 읽는 곳"만 잘라(타입은 node 의 stripTypeScriptTypes 로 지움) 가짜 DB·가짜 fetch(포트원·디스코드)로 돌린다.
+//  잘라 읽기·가짜 DB·가짜 fetch·시험 값은 tests/helpers/billing-fakes.mjs(자동 갱신 시험과 같이 씀 — 2026-11-23 Task 1 에서 이 파일에서 옮김).
 // 기준: 기획/결제창-20261122/변경-1123.md(이것이 이김) · 약속.md(서버 ↔ 화면 약속 1~6) · 설계안.md 2·3장 · 6장 T2 의 ①~⑪.
 // 이름·계좌·키는 모두 지어낸 시험 값이에요(진짜 비밀 값 아님).
 import test from 'node:test';
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
-import { stripTypeScriptTypes } from 'node:module';
+import assert from 'node:assert/strict';
+import {
+  SOURCE as raw, setupBilling as setup, payment, TEST_CHANNEL, DEFAULTS, STORE, CHANNEL, SECRET, DAY, BEFORE_DEC, AFTER_DEC, PAID_FROM, AFTER_JAN,
+  BILLING, CARD, LIVE, URL_FN, ok, row, entOf
+} from './helpers/billing-fakes.mjs';
 
-const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'supabase', 'functions', 'bakje-billing', 'index.ts');
-const raw = fs.readFileSync(SRC, 'utf8');
-const START = '// ==== 시험이 따로 읽는 곳 시작 ====', END = '// ==== 시험이 따로 읽는 곳 끝 ====';
-const part = raw.indexOf(START) >= 0 ? raw.slice(raw.indexOf(START), raw.indexOf(END)) : '';
-assert.ok(part.length > 1000, '시험할 곳을 찾지 못했어요');
-const code = stripTypeScriptTypes(part) + '\nreturn { makeHandler };';
-// 시험마다 새로 읽는다(모듈 안 값 — vapid 등 — 이 섞이지 않게)
-const freshHandler = (deps) => new Function(code)().makeHandler(deps);
-
-// ---- 시험 값(지어낸 것) ----
-const STORE = 'store-00000000-0000-test', CHANNEL = 'channel-key-00000000-0000-test', SECRET = 'portone-secret-for-test-only';
-const HOOK = 'https://discord.com/api/webhooks/1/test-hook';
-const DAY = 86400000;
-const BEFORE_DEC = Date.parse('2026-11-23T12:00:00+09:00');   // 12/1 전(11/23 — 신청을 받기 시작한 날)
-const AFTER_DEC = Date.parse('2026-12-05T12:00:00+09:00');    // 12/1 뒤
-const PAID_FROM = Date.parse('2027-01-01T00:00:00+09:00');    // 유료화 — 이용 기간을 세기 시작하는 때
-const AFTER_JAN = Date.parse('2027-01-10T12:00:00+09:00');    // 유료화 뒤
 const ALBUM_BETA = '추억앨범은 지금 베타 테스트 중이라 아직 신청할 수 없어요. 추후 공개할게요.';
-const BILLING = { bank: '먼치은행', number: '000-0000-0000', holder: '먼치', prices: { munchkin: 3000, album: 3000, bundle: 5000 }, year: { munchkin: 30000, album: 30000, bundle: 50000 } };
-// 변경-1123 4번: 카드 단추는 모두(on all) · 테스트 모드 동안 결제는 심사 계정·운영자만 · live 면 모두
-const CARD = { on: 'all', mode: 'test', channelKey: CHANNEL, testers: ['inicistest'] };
-const LIVE = { ...CARD, mode: 'live' };
-
-// ---- 가짜 Supabase(이 함수가 쓰는 만큼) ----
-const KEYS = { bj_orders: ['id'], bj_entitlements: ['member', 'product'], bj_settings: ['key'], bj_albums: ['id'], bj_hosts: ['host'], bj_album_owners: ['album', 'member'],
-  bj_push_subs: ['id'], bj_bots: ['id'], bj_members: ['id'], bj_sessions: ['token'], bj_member_devices: ['device'], junlive_devices: ['id'], bj_ambassadors: ['member'] };
-const UNIQUE = { bj_orders: [['pay_id']], bj_push_subs: [['endpoint']] };
-// 마이그레이션 bakje_card_pay · bakje_cash_receipt 뒤의 bj_orders 기본값·제약
-const DEFAULTS = { bj_orders: { state: 'pending', sent: null, done: null, note: '', until_to: null, want_host: null, want_label: null, want_name: null, pay: 'bank', pay_id: null, pay_at: null, pay_channel: null, test_only: false, receipt_kind: null, receipt_no: null } };
-const CHECKS = { bj_orders: (r) => ['pending', 'paid', 'rejected', 'canceled', 'test'].includes(r.state) && ['bank', 'card'].includes(r.pay) && (r.receipt_kind == null || ['personal', 'business'].includes(r.receipt_kind)) };
-const clone = (v) => structuredClone(v);
-
-function fakeDb(seed) {
-  const T = {};
-  for (const [k, rows] of Object.entries(seed)) T[k] = rows.map((r) => ({ ...(DEFAULTS[k] || {}), ...clone(r) }));
-  const tbl = (name) => (T[name] ||= []);
-  const hits = new Map(), files = new Map();
-  const same = (a, b, cols) => cols.every((c) => a[c] === b[c]);
-  const clash = (name, row, skip) => [KEYS[name] || ['id'], ...(UNIQUE[name] || [])].some((cols) => !cols.some((c) => row[c] == null) && tbl(name).some((r) => r !== skip && same(r, row, cols)));
-  const bad = (name, row) => CHECKS[name] && !CHECKS[name](row);
-  function from(name) {
-    const st = { op: 'select', filters: [], order: null, limit: null, ret: false, single: false, vals: null, opts: {} };
-    const keep = (r) => st.filters.every((f) => f(r));
-    function run() {
-      const rows = tbl(name);
-      if (st.op === 'insert' || st.op === 'upsert') {
-        const out = [];
-        for (const v of Array.isArray(st.vals) ? st.vals : [st.vals]) {
-          const cols = st.opts.onConflict ? st.opts.onConflict.split(',') : KEYS[name] || ['id'];
-          const old = st.op === 'upsert' ? rows.find((r) => same(r, v, cols)) : null;
-          if (old) {
-            if (st.opts.ignoreDuplicates) continue;
-            const next = { ...old, ...clone(v) };
-            if (bad(name, next)) return { data: null, error: { code: '23514', message: 'check' } };
-            Object.assign(old, clone(v)); out.push(old); continue;
-          }
-          const row = { ...(DEFAULTS[name] || {}), ...clone(v) };
-          if (clash(name, row)) return { data: null, error: { code: '23505', message: 'duplicate key' } };
-          if (bad(name, row)) return { data: null, error: { code: '23514', message: 'check' } };
-          rows.push(row); out.push(row);
-        }
-        return { data: st.ret ? clone(out) : null, error: null };
-      }
-      if (st.op === 'update') {
-        const hit = rows.filter(keep);
-        for (const r of hit) {
-          const next = { ...r, ...clone(st.vals) };
-          if (bad(name, next) || clash(name, next, r)) return { data: null, error: { code: '23514', message: 'check' } };
-        }
-        for (const r of hit) Object.assign(r, clone(st.vals));
-        return { data: st.ret ? clone(hit) : null, error: null };
-      }
-      if (st.op === 'delete') {
-        T[name] = rows.filter((r) => !keep(r));
-        return { data: null, error: null };
-      }
-      let out = rows.filter(keep);
-      if (st.order) {
-        const [c, asc] = st.order;
-        // Postgres 처럼: 오름차순은 null 이 뒤, 내림차순은 null 이 앞
-        out = [...out].sort((a, b) => (a[c] == null && b[c] == null ? 0 : a[c] == null ? (asc ? 1 : -1) : b[c] == null ? (asc ? -1 : 1) : (a[c] < b[c] ? -1 : a[c] > b[c] ? 1 : 0) * (asc ? 1 : -1)));
-      }
-      if (st.limit != null) out = out.slice(0, st.limit);
-      if (st.single) return { data: out[0] ? clone(out[0]) : null, error: null };
-      return { data: clone(out), error: null };
-    }
-    const b = {
-      select() { if (st.op !== 'select') st.ret = true; return b; },
-      insert(v) { st.op = 'insert'; st.vals = v; return b; },
-      upsert(v, opts = {}) { st.op = 'upsert'; st.vals = v; st.opts = opts; return b; },
-      update(v) { st.op = 'update'; st.vals = v; return b; },
-      delete() { st.op = 'delete'; return b; },
-      eq(c, v) { st.filters.push((r) => r[c] === v); return b; },
-      neq(c, v) { st.filters.push((r) => r[c] != null && r[c] !== v); return b; },
-      in(c, vs) { st.filters.push((r) => vs.includes(r[c])); return b; },
-      is(c, v) { st.filters.push((r) => (r[c] ?? null) === v); return b; },
-      not(c, op, v) { assert.equal(op, 'is'); st.filters.push((r) => (r[c] ?? null) !== v); return b; },
-      lt(c, v) { st.filters.push((r) => r[c] != null && r[c] < v); return b; },
-      order(c, o = {}) { st.order = [c, o.ascending !== false]; return b; },
-      limit(n) { st.limit = n; return b; },
-      maybeSingle() { st.single = true; return Promise.resolve().then(run); },
-      then(res, rej) { return Promise.resolve().then(run).then(res, rej); }
-    };
-    return b;
-  }
-  return {
-    T, hits, files, from,
-    rpc: async (name, a) => {
-      assert.equal(name, 'fp_hit');
-      const n = (hits.get(a.p_key) || 0) + 1;
-      hits.set(a.p_key, n);
-      return { data: n <= a.p_max, error: null };
-    },
-    storage: {
-      from(bucket) {
-        return {
-          upload: async (p, blob, opts) => { files.set(`${bucket}/${p}`, { text: await blob.text(), opts }); return { data: { path: p }, error: null }; },
-          remove: async (paths) => { for (const p of paths) files.delete(`${bucket}/${p}`); return { data: [], error: null }; }
-        };
-      }
-    }
-  };
-}
-
-// ---- 가짜 인터넷: 포트원 결제 조회 · 디스코드 웹후크 · 운영자 앱 푸시(fcm — 암호문 그대로 모음) ----
-function fakeNet() {
-  const calls = [], hooks = [], payments = {}, pushes = [];
-  let down = false, delay = 0;
-  const fetch = async (url, init = {}) => {
-    url = String(url);
-    if (url.startsWith('https://api.portone.io/')) {
-      calls.push({ url, method: init.method || 'GET', auth: new Headers(init.headers || {}).get('authorization') });
-      if (delay) await new Promise((r) => setTimeout(r, delay));   // 동시에 온 요청이 모두 포트원 답을 기다리게(경쟁 시험)
-      if (down) return new Response(JSON.stringify({ type: 'UNKNOWN', message: '시험: 포트원 고장' }), { status: 500 });
-      const m = url.match(/^https:\/\/api\.portone\.io\/payments\/([^/?]+)$/);
-      const p = m && payments[decodeURIComponent(m[1])];
-      if (!p) return new Response(JSON.stringify({ type: 'PAYMENT_NOT_FOUND', message: '결제 건이 존재하지 않습니다.' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
-      return new Response(JSON.stringify(p), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    }
-    if (url.startsWith('https://discord.com/api/webhooks/')) { hooks.push(JSON.parse(init.body).content); return new Response(null, { status: 204 }); }
-    if (url.startsWith('https://fcm.googleapis.com/')) { pushes.push(new Uint8Array(init.body)); return new Response(null, { status: 201 }); }
-    throw new Error('시험에서 모르는 주소예요: ' + url);
-  };
-  return { fetch, calls, hooks, payments, pushes, setDown: (v) => { down = v; }, setDelay: (ms) => { delay = ms; } };
-}
-// 포트원 V2 GET /payments/{paymentId} 답(필요한 칸만)
-const payment = (o, over = {}) => ({
-  status: 'PAID', id: 'mk-' + o.id, transactionId: 'tx-test-1', merchantId: 'merchant-test', storeId: STORE,
-  channel: { type: 'LIVE', id: 'channel-id-test', key: CHANNEL, name: 'KG이니시스', pgProvider: 'INICIS_V2', pgMerchantId: 'INIpayTest' },
-  orderName: '시험', amount: { total: o.amount, taxFree: 0, vat: 0, supply: o.amount, discount: 0, paid: o.amount, cancelled: 0, cancelledTaxFree: 0 },
-  currency: 'KRW', paidAt: '2026-12-05T03:00:00Z', ...over
-});
-const TEST_CHANNEL = { type: 'TEST', id: 'channel-id-test', key: CHANNEL, name: 'KG이니시스 테스트', pgProvider: 'INICIS_V2', pgMerchantId: 'INIpayTest' };
-
-const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
-const MEMBERS = [
-  { id: 'mDj', login_id: 'bamtol', nickname: '밤톨', verified: false, state: 'active', is_admin: false, role: 'dj' },
-  { id: 'mKg', login_id: 'inicistest', nickname: '심사', verified: false, state: 'active', is_admin: false, role: 'dj' },
-  { id: 'mOp', login_id: 'opsmunchi', nickname: '운영', verified: false, state: 'active', is_admin: true, role: 'dj' },
-  { id: 'mEtc', login_id: 'dalmuri', nickname: '달무리', verified: false, state: 'active', is_admin: false, role: 'listener' }
-];
-const URL_FN = 'https://example.supabase.co/functions/v1/bakje-billing';
-
-function setup({ now = BEFORE_DEC, card = CARD, billing = BILLING, env = {}, owners = [], albums = [], ents = [], hosts = [], ambs = [] } = {}) {
-  let clock = now;
-  const tokens = {}, sessions = [];
-  for (const m of MEMBERS) { const t = crypto.randomBytes(32).toString('base64url'); tokens[m.id] = t; sessions.push({ token: sha(t), member: m.id, expires: now + 365 * DAY }); }
-  const db = fakeDb({
-    bj_members: MEMBERS, bj_sessions: sessions, bj_orders: [], bj_entitlements: ents, bj_push_subs: [],
-    bj_settings: [{ key: 'billing', value: billing, updated: 0 }, ...(card ? [{ key: 'card', value: card, updated: 0 }] : [])],
-    bj_albums: albums, bj_hosts: [...albums.map((a) => ({ host: `${a.id}.xn--s22bu18a0ub.com`, album: a.id, created: 1 })), ...hosts.map((host) => ({ host, album: albums[0]?.id || 'aany', created: 1 }))], bj_album_owners: owners,
-    bj_ambassadors: ambs
-  });
-  const net = fakeNet();
-  const E = { PORTONE_API_SECRET: SECRET, PORTONE_STORE_ID: STORE, BILLING_WEBHOOK: HOOK, ...env };
-  const handler = freshHandler({ db, env: (k) => E[k], fetch: net.fetch, clock: () => clock });
-  const call = async (who, action, body = {}) => {
-    // who = null 이면 로그인 안 한 방문자(머리말 없음)
-    const headers = { 'Content-Type': 'application/json', ...(who ? { 'x-bj-session': tokens[who] } : {}) };
-    const res = await handler(new Request(URL_FN, { method: 'POST', headers, body: JSON.stringify({ action, ...body }) }));
-    return { status: res.status, body: await res.json() };
-  };
-  return { db, T: db.T, net, call, handler, setNow: (t) => { clock = t; }, now: () => clock };
-}
-const ok = (r) => { assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.ok, true); return r.body; };
-const row = (s, id) => s.T.bj_orders.find((o) => o.id === id);
-const entOf = (s, member, product) => s.T.bj_entitlements.find((e) => e.member === member && e.product === product)?.until;
 
 // ================= 시험 =================
 
@@ -205,21 +20,23 @@ test('함수 글에 백슬래시-u 글자 표기가 없다(MCP 로 올릴 때 �
   assert.ok(!/\\u\{/.test(raw));
 });
 
-test('health: v 7 · card true · receipt true', async () => {
+test('health: v 8 · card true · receipt true · sub true', async () => {
   const s = setup();
   const res = await s.handler(new Request(URL_FN + '/health'));
   const j = await res.json();
   assert.equal(res.status, 200);
-  assert.equal(j.v, 7);
+  assert.equal(j.v, 8);
   assert.equal(j.card, true);
   assert.equal(j.receipt, true);
+  assert.equal(j.amb, true);
+  assert.equal(j.sub, true);
   assert.equal(j.munchkinPass, true);
 });
 
 test('⑨ info.card(변경 4): 테스트 모드면 모두 show · 결제(canPay)는 심사 계정·운영자만 · 다른 회원 card-start 403', async () => {
   const s = setup();
   const dj = ok(await s.call('mDj', 'info'));
-  assert.deepEqual(dj.card, { show: true, canPay: false, mode: 'test', storeId: STORE, channelKey: CHANNEL });
+  assert.deepEqual(dj.card, { show: true, canPay: false, mode: 'test', storeId: STORE, channelKey: CHANNEL, sub: { show: false, canPay: false, channelKey: '', agreeVer: 'sub-1' } });
   const r = await s.call('mDj', 'card-start', { plan: 'munchkin', months: 1 });
   assert.equal(r.status, 403);
   assert.equal(r.body.ok, false);
@@ -227,13 +44,13 @@ test('⑨ info.card(변경 4): 테스트 모드면 모두 show · 결제(canPay)
   assert.equal(s.T.bj_orders.length, 0);
   for (const who of ['mKg', 'mOp']) {
     const i = ok(await s.call(who, 'info'));
-    assert.deepEqual(i.card, { show: true, canPay: true, mode: 'test', storeId: STORE, channelKey: CHANNEL }, who);
+    assert.deepEqual(i.card, { show: true, canPay: true, mode: 'test', storeId: STORE, channelKey: CHANNEL, sub: { show: false, canPay: false, channelKey: '', agreeVer: 'sub-1' } }, who);
     assert.ok(!JSON.stringify(i).includes(SECRET), '비밀 값이 답에 나오면 안 돼요');
   }
 });
 
 test('⑨ card 설정: off·설정 없음 → 아무도 못 봄(키 빈 글) · 채널 키·상점 아이디 없으면 결제 못 함 · live 면 모두 결제', async () => {
-  const hidden = { show: false, canPay: false, mode: 'test', storeId: '', channelKey: '' };
+  const hidden = { show: false, canPay: false, mode: 'test', storeId: '', channelKey: '', sub: { show: false, canPay: false, channelKey: '', agreeVer: 'sub-1' } };
   for (const opt of [{ card: { ...CARD, on: 'off' } }, { card: null }]) {
     const s = setup(opt);
     for (const who of ['mDj', 'mKg', 'mOp']) assert.deepEqual(ok(await s.call(who, 'info')).card, hidden, JSON.stringify(opt) + who);
@@ -249,7 +66,7 @@ test('⑨ card 설정: off·설정 없음 → 아무도 못 봄(키 빈 글) · 
     assert.equal((await s.call('mKg', 'card-start', { plan: 'munchkin', months: 1 })).status, 403);
   }
   const live = setup({ card: LIVE });
-  for (const who of ['mDj', 'mKg', 'mEtc']) assert.deepEqual(ok(await live.call(who, 'info')).card, { show: true, canPay: true, mode: 'live', storeId: STORE, channelKey: CHANNEL });
+  for (const who of ['mDj', 'mKg', 'mEtc']) assert.deepEqual(ok(await live.call(who, 'info')).card, { show: true, canPay: true, mode: 'live', storeId: STORE, channelKey: CHANNEL, sub: { show: false, canPay: false, channelKey: '', agreeVer: 'sub-1' } });
   // 모르는 이용권·기간은 order 와 같이 400
   assert.equal((await live.call('mDj', 'card-start', { plan: 'gold', months: 1 })).status, 400);
   assert.equal((await live.call('mDj', 'card-start', { plan: 'album', months: 2 })).status, 400);
@@ -1133,7 +950,7 @@ test('현금영수증: 운영자 알림(디스코드·휴대폰 푸시)에는 �
   const pushed = await Promise.all(s.net.pushes.map(phone.open));
   assert.ok(pushed[0].body.includes('🧾 현금영수증: 소득공제'), pushed[0].body);
   assert.ok(pushed[1].body.includes('🧾 현금영수증: 지출증빙'), pushed[1].body);
-  const all = [...s.net.hooks, ...pushed.map((p) => JSON.stringify(p)), ...watch.seen].join('\n');
+  const all = [...s.net.hooks, ...pushed.map((p) => JSON.stringify(p)), ...watch.seen, ...s.logs].join('\n');   // 함수 console 은 s.logs(시험 도우미 collector — 합침)
   for (const n of [PHONE, BIZ, '010-1234-5678', '123-45-67890', '1234-5678', '45-67890']) assert.ok(!all.includes(n), `알림·기록에 번호(${n})가 나오면 안 돼요`);
 });
 
@@ -1158,8 +975,9 @@ test('현금영수증: DB 오류가 나도 console 에는 오류 번호만(번�
   finally { watch.stop(); s.db.from = from; }
   assert.equal(r.status, 503);
   assert.equal(r.body.error, '잠시 문제가 생겼어요. 조금 뒤에 다시 해 주세요.');
-  assert.ok(watch.seen.some((x) => x.includes('23514')), '오류 번호는 적어요');
-  assert.ok(!watch.seen.join('\n').includes(PHONE), '번호가 든 오류 글은 적지 않아요');
+  const seen = [...watch.seen, ...s.logs];   // 함수 console 은 s.logs(시험 도우미 collector — 합침)
+  assert.ok(seen.some((x) => x.includes('23514')), '오류 번호는 적어요');
+  assert.ok(!seen.join('\n').includes(PHONE), '번호가 든 오류 글은 적지 않아요');
   assert.equal(s.net.hooks.length, 0);
 });
 
@@ -1189,7 +1007,7 @@ test('health: amb true', async () => {
   const s = setup();
   const j = await (await s.handler(new Request(URL_FN + '/health'))).json();
   assert.equal(j.amb, true);
-  assert.equal(j.v, 7);
+  assert.equal(j.v, 8);
 });
 
 test('엠베서더: munchkin-pass 가 운영자처럼 늘 있음(2100-12-31 · bundle · ambassador) — 이용권 줄은 만들지 않음 · 풀면 다음 물음부터 원래대로', async () => {
