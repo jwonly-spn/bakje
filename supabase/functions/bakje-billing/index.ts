@@ -45,6 +45,10 @@
 // v19(2026-11-29, 사용자 "엠베서더 줄 때 앨범도 같이 열어줘"): ops-amb {on:true, album:{label, name?}} — 앨범 없는 회원이면 엠베서더를 주면서 amb-album 과 같은 앨범도 만든다(ops-amb 위 주석).
 // v20(2026-12-07 main 에 합침 — 만든 것은 2026-11-23~24 auto-renew, 사용자 11/23 "추천대로 해" — 카드 자동 갱신, 기획/정기결제-20261123): 표 bj_subs + bj_orders sub·sub_cycle·granted
 //  (마이그레이션 20261207_bakje_subs → 이 함수 → 곧바로 20261207_bakje_renew_cron). 아래 "(v7)"·"(과제 N)" 표시는 만들 때(auto-renew)의 이름 — 현금영수증 v7 과 다른 것.
+//  올리기 차례(합침 고침 라운드 1): ① 마이그레이션 20261207_bakje_subs ② 20261207_bakje_gift ③ 이 함수(곧바로 — 사이를 띄우지 않기)
+//   ④ 함수를 올린 직후 granted 채우기 update 를 한 번 더(마이그레이션 bakje_subs 맨 아래 "update bj_orders set granted = done …" 그대로 — 마이그레이션과 함수 사이에
+//      옛 함수가 마친 카드 결제가 있으면 새 함수가 기간을 한 번 더 주지 않게 · 바뀐 줄이 0이면 끝, 검토 7 Minor 4) ⑤ 20261207_bakje_renew_cron
+//   비밀 값: PORTONE_API_SECRET · PORTONE_STORE_ID · SUB_DATA_KEY · PORTONE_WEBHOOK_SECRET(V2 실연동 웹훅) · PORTONE_WEBHOOK_SECRET_TEST(V2 테스트 웹훅) — 웹훅은 둘 중 있는 것으로 확인
 //  ① 바탕: card 설정에 subOn(off|testers|all — 자동 갱신 단추 누구에게) · billChannelKey(정기결제 채널 키, 비밀 아님) → info.card.sub {show, canPay, channelKey, agreeVer}
 //     · info.subs(내 자동 갱신 — bj_subs 는 늘 SUB_COLS 칸만 읽음) · munchkin-pass renew {on, nextAt, amount, failing} | null · orderOut sub·subCycle
 //     · 날짜: 다음 결제 = 끝나기 3일 전 그 한국 날짜 오전 10시(nextAtOf) · 실패 뒤 = 다음 날 오전 10시(retryAtOf) · 회차 금액 = min(동의한 금액, 지금 가격)(subCharge)
@@ -61,7 +65,8 @@
 //  ④ 끄기·카드 바꾸기·운영자(과제 5): sub-cancel(잠금 중이면 409 · canceled + 카드 등록 지움 — 안 되면 예약 작업 정리가 다시 · 남은 기간 그대로)
 //     · sub-card(켜진 구독에 새 카드 등록 창 값 — 새 issueId) → sub-key 교체 길(새 키 저장 → 아무도 안 쥔 옛 키 지움 → 실패 중이면 잠금을 풀고 그 자리에서 renewOne 한 번)
 //     · 운영자 ops-subs(켜진 수·실패 중·오늘·내일 결제 — 한국 날짜 · 목록 200개) · ops-sub-cancel(대신 끄기) · ops-sub-now(테스트 구독만 다음 결제를 지금으로)
-//  ⑤ 포트원 웹훅(과제 6): POST /bakje-billing/portone-hook(Standard Webhooks 서명 · 5분 · 본문 4096 · 비밀 값 PORTONE_WEBHOOK_SECRET — 서명이 맞기 전엔 신청·구독 표·포트원 없음, 401 은 하루 한 번 알림만)
+//  ⑤ 포트원 웹훅(과제 6): POST /bakje-billing/portone-hook(Standard Webhooks 서명 · 5분 · 본문 4096 · 비밀 값 PORTONE_WEBHOOK_SECRET(실연동)·PORTONE_WEBHOOK_SECRET_TEST(테스트) 중 있는 것 —
+//     하나라도 맞으면 통과, 둘 다 없으면 503 · 서명이 맞기 전엔 신청·구독 표·포트원 없음, 401 은 하루 한 번 알림만)
 //     → 본문은 type·paymentId·billingKey 만 믿고 포트원에 다시 물음: Transaction.Paid(finishCard — 회차면 subPaid · 늦은 결제·답이 끊긴 결제의 마지막 안전망)
 //     · Transaction.Cancelled·PartialCancelled(paid 신청이면 운영자 알림 한 번) · BillingKey.Deleted(켜진 구독 멈춤 + 알림) — 몇 번 와도 결과는 한 번
 //     · 자동 갱신 회차 신청은 구독 잠금(lock_at) 아래에서만 마침 — 잠겨 있으면 503(포트원이 다시 보냄 · 고침 라운드 1)
@@ -74,6 +79,10 @@
 //     · 카드 등록 전(빌링키 없음) ready 구독을 끄면 그 구독의 기다리는 첫 신청도 정리(cancelSub)
 //  ⑦ 엠베서더(2026-12-07 합침 — 컨트롤러 판정): sub-start·sub-card 는 400(SUB_AMB — 결제·카드 등록 없음) · info.card.sub 는 show·canPay 거짓
 //     · 예약 작업이 결제할 차례의 구독 회원이 엠베서더면 결제하지 않고 끔(canceled + dropKey · 운영자 알림 한 번 · 시도 수 그대로 — renewLocked ②-2)
+//     · 고침 라운드 1(검토 7): sub-key 처음 등록도 엠베서더면 결제 없이 끔(400 · 키 지움) · 엠베서더라 끈 구독은 last_error 'amb'(화면 "엠베서더라서 자동 갱신을 껐어요")
+//       · munchkin-pass 는 엠베서더에게 renew 를 싣지 않음 · amb-album·ops-amb 앨범 열기는 결제 없는 자동 갱신 첫 회차(새 앨범) 신청을 정리하고 연다(돈이 들어온 것이면 409 + 알림)
+//  ⑧ 이용권 선물(합침 고침 라운드 1 — 1월 1일 미리 해 보기 ③-3 · 시즌 2 1등 상): 운영자 ops-gift {member, months 1|12, note?, key} → 먼치킨 이용권만 ·
+//     금액 0 · pay 'gift' 신청 줄(바로 paid) + grantOrder(1/1 전이면 1/1 부터) · 같은 key 두 번이면 한 번 · 막힌·없는 회원 400. 표: 마이그레이션 20261207_bakje_gift(pay 'gift').
 // 주의: MCP 로 올릴 때 백슬래시-u 글자 표기가 풀려 버리므로 이 파일에는 그런 표기를 쓰지 않는다.
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
@@ -897,7 +906,7 @@ const RENEW_BEFORE = 3 * DAY, RENEW_HOUR = 10, RENEW_TRIES = 3, NOTICE_BEFORE = 
 const LOCK_STALE = 15 * 60000, READY_TTL = DAY, RENEW_BATCH = 25;
 // bj_subs 를 답에 쓰려고 읽을 때는 늘 이 칸만 — 잠근 빌링키(billing_key)·잠근 결제하는 분(customer)·빌링키 해시(key_hash)는 빠진다
 const SUB_COLS = 'id,member,plan,months,amount,album,state,key_gone,issue_id,card_label,channel,test_only,cycle,next_at,tries,lock_at,notice_at,last_error,agreed_at,agreed_ver,created,canceled';
-const SUB_ERRORS = ['', 'card', 'customer', 'price', 'album', 'key', 'account'];   // last_error 로 화면에 보이는 글(그 밖은 빈 글)
+const SUB_ERRORS = ['', 'card', 'customer', 'price', 'album', 'key', 'account', 'amb'];   // last_error 로 화면에 보이는 글(그 밖은 빈 글) · amb = 엠베서더라 끔(canceled — 고침 라운드 1)
 const HOUR_MS = 3600000, KST_MS = 9 * HOUR_MS;   // 한국 시각 = UTC + 9시간(서머타임 없음)
 // 그 한국 날짜 0시
 const kstDayStart = (ms: number) => Math.floor((ms + KST_MS) / DAY) * DAY - KST_MS;
@@ -1161,6 +1170,15 @@ async function useKey(sub: any, key: string, given: unknown, me: any, now: numbe
   const hash = await sha256hex(key);
   if (sub.state === 'canceled' || sub.state === 'stopped') { await dropLateKey(sub, key, hash); throw fail(409, SUB_ENDED); }
   if (sub.state === 'active' || sub.state === 'failing') return swapKey(sub, key, hash, info, ch, given, now, c);   // 켜진 구독 — 카드 바꾸기(설계안 3-5)
+  // 엠베서더(합침 고침 라운드 1 — 검토 7 Minor 1): 카드 등록 창에 가 있는 사이 엠베서더가 됐으면 결제하지 않고 끈다 — 처음 받은 키(구독에 아직 키 없음)만.
+  //  첫 회차 신청은 P3 꼴로 정리(돈이 들어온 적 있는 신청 — pay_channel 있음 — 은 그대로) · 키는 붙이지 않고 아무도 안 쥐면 지움 · 까닭 'amb' · 400 SUB_AMB.
+  //  앞서 받은 키(key_gone false — 첫 결제 확인 중)는 이미 결제가 있을 수 있어 그대로 이어 간다(들어온 돈은 기간으로 · 다음 차례에 renew-run 이 결제 없이 끔).
+  if (sub.key_gone !== false && await isAmb(me.id)) {
+    const o: any = ((await q(db.from('bj_orders').select('*').eq('sub', sub.id).eq('sub_cycle', 1).order('created', { ascending: false }).limit(1))) as any[])[0] || null;
+    await firstFailed(sub, o, '', 'amb', '먼치킨 엠베서더 — 결제하지 않음', now);
+    await dropLateKey(sub, key, hash);
+    throw fail(400, SUB_AMB);
+  }
   // ② 저장: 잠근 빌링키·해시(같은 빌링키 두 구독 막기 — bj_subs_key)·채널·카드 이름. 앞서 받은 키가 있으면(첫 결제 확인 중) 같은 키일 때만 이어서
   const label = cardLabelOf(info), channel = ch.type === 'LIVE' || ch.type === 'TEST' ? ch.type : '?';
   const again = sub.key_gone === false;
@@ -1353,7 +1371,7 @@ async function renewLocked(s: any, now: number, c: any, given: unknown): Promise
   //  · 카드 등록은 dropKey(그 빌링키를 쥔 다른 구독이 없을 때만 포트원에서 지움 · 안 되면 예약 작업 ④ 가 다시) · 시도 수(tries)는 늘리지 않음
   //  · 끈 차례만 운영자 알림 한 번(set 이 빗나가면 알림 없음) · 앞 시도(⑤)는 위에서 이미 마침(들어온 돈은 기간으로)
   if (await isAmb(me.id)) {
-    if (!(await set({ state: 'canceled', canceled: now, next_at: null }))) return 'skipped';
+    if (!(await set({ state: 'canceled', canceled: now, next_at: null, last_error: 'amb' }))) return 'skipped';   // 까닭 'amb' — 화면 "엠베서더라서 자동 갱신을 껐어요"(고침 라운드 1 Minor 3)
     try { await dropKey(s.id); } catch (e) { console.error('자동 갱신: 엠베서더 카드 등록 지우기', s.id, e instanceof Fail ? e.status : errName(e)); }   // 끄기는 그대로 — ④ 가 다시
     await subNotice(s, SUB_AMB_OFF, '결제하지 않았어요. 남은 기간은 그대로예요.');
     return 'stopped';
@@ -1804,7 +1822,8 @@ async function handle(req: Request, now: number) {
       //  먼치킨 엠베서더(2026-11-28)도 같다(kind bundle — 먼치킨 + 추억앨범 · ambassador true). 풀리면 다음 물음부터 이용권 줄대로.
       const until = me.is_admin === true || amb ? ADMIN_UNTIL : Number(ents.munchkin) || 0, plan = paid?.[0]?.plan;
       return { ok: true, active: until > now, until: until || null, kind: until ? (amb || (plan && plan !== 'munchkin') ? 'bundle' : 'munchkin') : null,
-        from: PAID_FROM, now, free: now < PAID_FROM, waiting: waiting.length, sent: waiting.some((o: any) => Boolean(o.sent)), renew, ...(amb ? { ambassador: true } : {}) };
+        // 엠베서더는 결제하지 않으니(차례가 오면 renew-run 이 끔) renew 를 싣지 않는다 — 봇 자동 갱신 띠가 "곧 결제"를 보이지 않게(고침 라운드 1 Minor 2)
+        from: PAID_FROM, now, free: now < PAID_FROM, waiting: waiting.length, sent: waiting.some((o: any) => Boolean(o.sent)), renew: amb ? null : renew, ...(amb ? { ambassador: true } : {}) };
     }
     // 새 추억앨범 주소 이름 확인(쓰는 대로 바로) → {label, host, free, reason?}
     case 'album-name': {

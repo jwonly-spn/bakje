@@ -6,7 +6,7 @@
 // 이름·키·카드·결제자는 모두 지어낸 시험 값이에요(진짜 비밀 값 아님).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadBilling, fakeDb, setupBilling as setup, billingKey, ok, sha, SUB_LIVE, DAY, SUB_DATA_KEY } from './helpers/billing-fakes.mjs';
+import { loadBilling, fakeDb, setupBilling as setup, billingKey, ok, sha, SUB_LIVE, DAY, SUB_DATA_KEY, PAYER } from './helpers/billing-fakes.mjs';
 
 const K = (s) => Date.parse(s + ':00+09:00');   // 'YYYY-MM-DDTHH:mm' 한국 시각
 const NOW = K('2027-01-28T10:00');               // 1/31 0시에 끝나는 1개월 구독의 다음 결제 차례
@@ -97,7 +97,7 @@ test('renew-run: 엠베서더 구독은 결제 API 0번·canceled(남은 기간�
   assert.equal(a.next_at, null);
   assert.equal(a.tries, 0, '시도 수는 늘리지 않음');
   assert.equal(a.cycle, 1);
-  assert.equal(a.last_error, '');
+  assert.equal(a.last_error, 'amb', '까닭 amb — 화면 "엠베서더라서 자동 갱신을 껐어요"(고침 라운드 1 Minor 3)');
   assert.equal(a.lock_at, null, '잠금은 풂');
   assert.equal(a.key_gone, true);
   assert.equal(a.billing_key, null);
@@ -142,4 +142,61 @@ test('renew-run: 엠베서더 구독이라도 결제할 차례(next_at)가 아�
   assert.equal(posts(s).length, 1);
   assert.equal(subOf(s, 'samb00000001').cycle, 2);
   assert.equal(ambOff(s).length, 0);
+});
+
+// ── 고침 라운드 1(검토 7 Minor 1·2·3) ──
+test('sub-key: 켜기 시작(결제와 함께)한 뒤 엠베서더가 되면 처음 등록은 결제 없이 400 · 구독 canceled(까닭 amb)·첫 신청 정리·키 지움 · info 에 까닭 amb', async () => {
+  const s = setup({ now: NOW, card: SUB_LIVE, ents: ENTS, ambs: [] });
+  const st = ok(await s.call('mDj', 'sub-start', { plan: 'munchkin', months: 1, start: 'pay', ...AGREE }));
+  s.T.bj_ambassadors.push(AMB);   // 카드 등록 창에 가 있는 사이 운영자가 엠베서더를 줌
+  const k = billingKey({ billingKey: 'billing-key-late-amb', issueId: st.issue.issueId, customer: { id: 'mDj', name: { full: PAYER.name }, phoneNumber: PAYER.phone, email: PAYER.email } });
+  s.net.keys[k.billingKey] = k;
+  const r = await s.call('mDj', 'sub-key', { id: st.sub.id, billingKey: k.billingKey });
+  assert.equal(r.status, 400);
+  assert.deepEqual(r.body, { ok: false, error: AMB_NO });
+  assert.equal(posts(s).length, 0, '결제 API 를 부르지 않음');
+  const sub = subOf(s, st.sub.id);
+  assert.equal(sub.state, 'canceled');
+  assert.equal(sub.last_error, 'amb');
+  assert.equal(sub.key_gone, true, '키를 붙이지 않음');
+  assert.equal(sub.billing_key, null);
+  assert.equal(sub.lock_at, null, '잠금은 풂');
+  const first = subOrders(s, st.sub.id);
+  assert.equal(first.length, 1);
+  assert.equal(first[0].state, 'canceled');
+  assert.equal(first[0].pay_channel, 'NONE');
+  assert.equal(deletes(s).length, 1, '아무도 안 쥔 새 키는 포트원에서 지움');
+  assert.equal(s.net.keys[k.billingKey].status, 'DELETED');
+  assert.equal(s.T.bj_entitlements.find((e) => e.member === 'mDj').until, END, '기간 그대로');
+  const info = ok(await s.call('mDj', 'info'));
+  assert.equal(info.subs[0].state, 'canceled');
+  assert.equal(info.subs[0].lastError, 'amb');
+  // 엠베서더가 아닌 회원의 같은 길은 그대로 결제(첫 회차 1번)
+  const t = setup({ now: NOW, card: SUB_LIVE, ents: ENTS, ambs: [] });
+  const st2 = ok(await t.call('mEtc', 'sub-start', { plan: 'munchkin', months: 1, start: 'pay', ...AGREE }));
+  const k2 = billingKey({ billingKey: 'billing-key-not-amb', issueId: st2.issue.issueId, customer: { id: 'mEtc', name: { full: PAYER.name }, phoneNumber: PAYER.phone, email: PAYER.email } });
+  t.net.keys[k2.billingKey] = k2;
+  const r2 = ok(await t.call('mEtc', 'sub-key', { id: st2.sub.id, billingKey: k2.billingKey }));
+  assert.equal(r2.sub.state, 'active');
+  assert.equal(posts(t).length, 1);
+});
+
+test('munchkin-pass: 엠베서더에게는 renew 를 싣지 않음(켜 둔 구독이 있어도 null) · 엠베서더 아닌 회원은 renew {on:true}', async () => {
+  const { s } = await prep([['samb00000001', 'mDj', { next_at: NOW + 10 * DAY }], ['snorm0000001', 'mEtc', { next_at: NOW + 10 * DAY }]]);
+  const amb = ok(await s.call('mDj', 'munchkin-pass'));
+  assert.equal(amb.ambassador, true);
+  assert.equal(amb.renew, null);
+  assert.equal(amb.active, true);
+  const dj = ok(await s.call('mEtc', 'munchkin-pass'));
+  assert.equal(dj.ambassador, undefined);
+  assert.equal(dj.renew.on, true);
+  assert.equal(dj.renew.amount, 3000);
+});
+
+test('info: 예약 작업이 엠베서더라 끈 구독은 subs[0] state canceled · lastError amb(화면이 한 줄로 알림)', async () => {
+  const { s } = await prep([['samb00000001', 'mDj']]);
+  assert.deepEqual(ok(await s.renew()), { ...ZERO, stopped: 1 });
+  const info = ok(await s.call('mDj', 'info'));
+  assert.equal(info.subs[0].state, 'canceled');
+  assert.equal(info.subs[0].lastError, 'amb');
 });

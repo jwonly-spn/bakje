@@ -1639,6 +1639,8 @@ const SUB_ENDED_ALL = '자동 갱신이 멈췄어요. 이용 기간은 원래 �
 const SUB_FAILS = '자동 결제가 3번 안 돼 자동 갱신이 멈췄어요. 이용 기간은 원래 끝나는 날까지 써요.';
 // 엠베서더가 된 뒤 남은 구독(2026-12-07 main 합침 — 서버 renew-run 이 결제하지 않고 끔) · 먼치킨.com 과 같은 글
 const SUB_AMB_NOTE = '엠베서더라서 결제하지 않아요. 다음 결제 차례에 자동 갱신이 저절로 꺼져요. 지금 꺼도 돼요.';
+// 엠베서더라 서버가 끈 자동 갱신(까닭 'amb' — 합침 고침 라운드 1): 꺼짐 아래 한 줄
+const SUB_AMB_OFF = '엠베서더라서 자동 갱신을 껐어요.';
 // 멈춘 까닭(서버 lastError) → 글. account·모르는 까닭은 SUB_ENDED_ALL(사전 점검 S3)
 const SUB_STOPPED = { card: SUB_FAILS, customer: SUB_FAILS, price: '이용권 가격이 바뀌어 자동 갱신이 멈췄어요.', album: '추억앨범을 찾을 수 없어 자동 갱신이 멈췄어요.', key: '등록한 카드가 지워져 자동 갱신이 멈췄어요.' };
 // 자동 갱신 화면 상태(메모리에만): on = 결제 칸 체크 · q = sub-quote 답 {[이용권·기간·앨범·start]: {amount, nextAt, soon} | {error}} · note = 보일 글 {text, bad, at: pay(결제 칸)|box(자동 갱신 칸)}
@@ -1971,8 +1973,9 @@ function subArea(info, again) {
   const live = subNow(info), last = live ? null : subLast(info);
   const head = info.subs?.[0];
   const ready = !live && head?.state === 'ready' && head.cardLabel ? head : null;   // 카드를 받고 첫 결제를 확인하는 중(카드 이름이 있음 — 등록 창을 닫은 것은 꺼짐으로 봄)
+  const ambOff = !live && !last && !ready && head?.state === 'canceled' && head.lastError === 'amb';
   const choices = subCanPay(info) ? renewChoices(info) : [];
-  if (!live && !last && !ready && !choices.length) return null;
+  if (!live && !last && !ready && !ambOff && !choices.length) return null;
   const st = statusEl();
   if (SUB.note?.at === 'box') say(st, SUB.note.text, SUB.note.bad);
   let body;
@@ -1992,7 +1995,8 @@ function subArea(info, again) {
       st,
       h('div', { class: 'plan-btns even' }, h('button', { class: 'btn', type: 'button', text: '카드 바꾸기', onclick: () => showStep('renew-card', { id: live.id }) }), off)];
   } else if (ready) body = [h('p', { class: 'notice', lines: '자동 갱신을 켜는 중이에요. 결제를 확인하고 있어요.' }), st];
-  else body = [last ? h('p', { class: 'notice', role: 'note', lines: SUB_STOPPED[last.lastError] || SUB_ENDED_ALL }) : h('p', { class: 'sub-line muted', text: '꺼짐' }), st,
+  else body = [last ? h('p', { class: 'notice', role: 'note', lines: SUB_STOPPED[last.lastError] || SUB_ENDED_ALL }) : h('p', { class: 'sub-line muted', text: '꺼짐' }),
+    ambOff ? h('p', { class: 'notice', role: 'note', lines: SUB_AMB_OFF }) : null, st,
     choices.length ? h('button', { class: 'btn block', type: 'button', text: '자동 갱신 켜기', onclick: () => showStep('renew-on', {}) }) : null];
   return h('section', { class: 'plan-sub', id: 'sub-box', 'aria-labelledby': 'sub-box-title' }, h('h3', { class: 'plan-order-title', id: 'sub-box-title', tabindex: '-1', text: '자동 갱신' }), body);
 }
