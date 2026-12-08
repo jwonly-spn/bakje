@@ -135,7 +135,7 @@ test('sub-start pay 값: 카드 등록 창 값(issue)은 서버가 정함 · bj_
   const r = ok(await start(s, 'mDj', { plan: 'bundle', months: 1, amount: 1, orderName: '화면이 보낸 값' }));
   assert.match(r.issue.issueId, /^mk-i[a-z0-9]{11}$/);
   assert.match(r.sub.id, /^s[a-z0-9]{11}$/);
-  assert.deepEqual(r.issue, { storeId: STORE, channelKey: BILL_CHANNEL, billingKeyMethod: 'CARD', issueId: r.issue.issueId, issueName: '먼치킨 + 추억앨범 이용권 1개월 자동 갱신',
+  assert.deepEqual(r.issue, { storeId: STORE, channelKey: BILL_CHANNEL, billingKeyMethod: 'CARD', issueId: r.issue.issueId, issueName: '먼치킨 PRO 이용권 1개월 자동 갱신',
     displayAmount: 5000, currency: 'KRW', redirectUrl: `https://xn--s22bu18a0ub.com/album/?sub=${r.sub.id}`, offerPeriod: { interval: '1m' }, customerId: 'mDj' });
   assert.equal(r.sub.state, 'ready');
   assert.equal(r.sub.plan, 'bundle');
@@ -174,7 +174,7 @@ test('sub-start pay 값: 카드 등록 창 값(issue)은 서버가 정함 · bj_
   const y = setup({ now: NOW, card: SUB_LIVE });
   const ry = ok(await start(y, 'mDj', { plan: 'munchkin', months: 12 }));
   assert.equal(ry.issue.offerPeriod.interval, '1y');
-  assert.equal(ry.issue.issueName, '먼치킨 이용권 1년 자동 갱신');
+  assert.equal(ry.issue.issueName, '먼치킨 PLUS (봇) 이용권 1년 자동 갱신');
   assert.equal(ry.issue.displayAmount, 30000);
   assert.equal(y.T.bj_orders[0].amount, 30000);
   assert.equal(y.T.bj_orders[0].months, 12);
@@ -214,7 +214,7 @@ test('sub-start key(자동 갱신만 켜기): 신청 없음 · 구독 ready · �
   assert.equal(r.order, null);
   assert.equal(r.sub.state, 'ready');
   assert.equal(r.issue.displayAmount, 3000);
-  assert.equal(r.issue.issueName, '먼치킨 이용권 1개월 자동 갱신');
+  assert.equal(r.issue.issueName, '먼치킨 PLUS (봇) 이용권 1개월 자동 갱신');
   assert.equal(s.T.bj_orders.length, 0);
   assert.equal(s.T.bj_subs.length, 1);
   assert.equal(s.net.calls.length, 0);
@@ -300,7 +300,7 @@ test('처음 켜기 성공(시험 1·2): 빌링키 조회 → 잠가 저장 → 
   const o = s.T.bj_orders[0];
   assert.equal(p[0].url, `https://api.portone.io/payments/${encodeURIComponent('mk-' + o.id)}/billing-key`);
   assert.equal(p[0].auth, `PortOne ${SECRET}`);
-  assert.deepEqual(p[0].body, { storeId: STORE, billingKey: k.billingKey, orderName: '먼치킨 + 추억앨범 이용권 1개월 자동 갱신',
+  assert.deepEqual(p[0].body, { storeId: STORE, billingKey: k.billingKey, orderName: '먼치킨 PRO 이용권 1개월 자동 갱신',
     customer: { id: 'mDj', name: { full: PAYER.name }, phoneNumber: PAYER.phone, email: PAYER.email }, amount: { total: 5000 }, currency: 'KRW' });
   assert.equal(deletes(s).length, 0);
   // 신청·기간
@@ -335,7 +335,7 @@ test('처음 켜기 성공(시험 1·2): 빌링키 조회 → 잠가 저장 → 
   const yr = await turnOn(y, 'mDj', { plan: 'bundle', months: 12 });
   assert.equal(ok(yr.res).state, 'active');
   assert.equal(posts(y)[0].body.amount.total, 50000);
-  assert.equal(posts(y)[0].body.orderName, '먼치킨 + 추억앨범 이용권 1년 자동 갱신');
+  assert.equal(posts(y)[0].body.orderName, '먼치킨 PRO 이용권 1년 자동 갱신');
   assert.equal(entOf(y, 'mDj', 'munchkin'), K('2027-12-27T00:00'));
   assert.equal(entOf(y, 'mDj', 'album'), K('2027-12-27T00:00'));
   assert.equal(subOf(y, yr.r.sub.id).next_at, K('2027-12-24T10:00'));

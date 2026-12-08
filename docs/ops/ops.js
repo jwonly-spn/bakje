@@ -2,7 +2,8 @@
 // 서버: bakje(회원 로그인) · bakje-billing(입금 목록·확인·알림 기기 · "회원" 탭 — 회원 목록·먼치킨 엠베서더 주기·풀기, 2026-11-28 · 이용권 선물 ops-gift — 합침 고침 라운드 1) · bakje-beta(추억앨범 베타테스터 신청 — "베타" 탭) · 자동 갱신 한눈에·대신 끄기("처리한 것" 맨 위 — 정기결제, 2026-12-07 합침). 세션은 이 앱 저장소(localStorage)에만.
 'use strict';
 const SB = 'https://aksegkhhugqvvaidgvro.supabase.co/functions/v1/';
-const PLAN = { munchkin: '먼치킨', album: '추억앨범', bundle: '먼치킨 + 추억앨범', 'add-album': '추억앨범 추가', 'add-munchkin': '먼치킨 추가' };
+// 2026-12-08 요금제 이름(사용자 "그대로"): 요금 코드는 그대로 두고 보이는 이름만 — PLUS = 먼치킨 봇만·추억앨범만 · PRO = 먼치킨 + 추억앨범 + 휴대폰 먼치킨(서버 bakje-billing PLANS 와 같은 글)
+const PLAN = { munchkin: '먼치킨 PLUS (봇)', album: '먼치킨 PLUS (추억앨범)', bundle: '먼치킨 PRO', 'add-album': 'PRO로 올리기 (추억앨범 더하기)', 'add-munchkin': 'PRO로 올리기 (먼치킨 봇 더하기)' };
 const STATE = { paid: '확인함', rejected: '거절함', canceled: 'DJ가 취소', pending: '기다림', test: '🧪 테스트' };
 // 카드 결제(포트원 · KG이니시스) 신청은 운영자가 확인할 것이 없어 "확인할 것"에 오지 않는다 — 지난 신청에만 💳 로 보인다.
 //  state test = 테스트 결제(실제 결제 아님, 이용권 없음). 입금자명 자리에는 "카드 결제".
@@ -615,9 +616,9 @@ function settingsView() {
     } },
       f('은행', 'bank', b.bank), f('계좌번호', 'number', b.number), f('예금주', 'holder', b.holder),
       h('p', { class: 'muted small', text: '한 달 값(0이면 "준비 중")' }),
-      h('div', { class: 'grid3' }, f('먼치킨', 'pm', b.prices.munchkin, 'number'), f('추억앨범', 'pa', b.prices.album, 'number'), f('둘 다', 'pb', b.prices.bundle, 'number')),
+      h('div', { class: 'grid3' }, f('PLUS 봇', 'pm', b.prices.munchkin, 'number'), f('PLUS 추억앨범', 'pa', b.prices.album, 'number'), f('PRO', 'pb', b.prices.bundle, 'number')),
       h('p', { class: 'muted small', text: '1년 한 번에(비우면 한 달 값 × 12)' }),
-      h('div', { class: 'grid3' }, f('먼치킨', 'ym', b.year.munchkin || '', 'number'), f('추억앨범', 'ya', b.year.album || '', 'number'), f('둘 다', 'yb', b.year.bundle || '', 'number')),
+      h('div', { class: 'grid3' }, f('PLUS 봇', 'ym', b.year.munchkin || '', 'number'), f('PLUS 추억앨범', 'ya', b.year.album || '', 'number'), f('PRO', 'yb', b.year.bundle || '', 'number')),
       h('button', { class: 'btn primary wide', type: 'submit', text: '계좌·가격 저장' }));
     wrap.append(h('h2', { text: '계좌·가격' }), form);
   }

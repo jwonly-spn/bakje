@@ -358,7 +358,7 @@ test('고침 5: paid 인데 기간 늘리기가 끊긴 카드 신청(granted 없
   assert.equal(row(s, o.id).granted, later);
   const al = s.net.hooks.filter((h) => h.startsWith(REGRANT));
   assert.equal(al.length, 1);
-  assert.deepEqual(al[0].split('\n').slice(0, 2), [REGRANT, '밤톨 · 먼치킨 1개월']);
+  assert.deepEqual(al[0].split('\n').slice(0, 2), [REGRANT, '밤톨 · 먼치킨 PLUS (봇) 1개월']);
   // 다음 차례엔 없음 · 계좌이체·test 그대로
   s.setNow(later + 10 * 60000);
   ok(await s.renew());
@@ -382,7 +382,7 @@ test('고침 5: 자동 갱신 회차 신청도 같음 — 다시 늘리기가 �
   assert.equal(s.net.hooks.filter((h) => h.startsWith(REGRANT)).length, 0);
   const fails = () => s.net.hooks.filter((h) => h.startsWith(REGRANT_FAIL));
   assert.equal(fails().length, 1, '다시 늘리기 실패 알림 한 번');
-  assert.deepEqual(fails()[0].split('\n').slice(1, 2), ['밤톨 · 먼치킨 1개월 · 2회차']);
+  assert.deepEqual(fails()[0].split('\n').slice(1, 2), ['밤톨 · 먼치킨 PLUS (봇) 1개월 · 2회차']);
   assert.equal(s.db.hits.get('bjrg:oregrant0001'), 1);
   s.setNow(now + 10 * 60000);
   assert.deepEqual(ok(await s.renew()), { ...ZERO, errors: 1 });
@@ -393,7 +393,7 @@ test('고침 5: 자동 갱신 회차 신청도 같음 — 다시 늘리기가 �
   assert.equal(row(s, 'oregrant0001').granted, now + 20 * 60000);
   const al = s.net.hooks.filter((h) => h.startsWith(REGRANT));
   assert.equal(al.length, 1);
-  assert.equal(al[0].split('\n')[1], '밤톨 · 먼치킨 1개월 · 2회차');
+  assert.equal(al[0].split('\n')[1], '밤톨 · 먼치킨 PLUS (봇) 1개월 · 2회차');
   assert.equal(posts(s).length, 0, '새 결제 없음');
   noSecrets(s, [k]);
 });

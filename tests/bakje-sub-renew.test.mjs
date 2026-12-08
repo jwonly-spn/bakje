@@ -113,7 +113,7 @@ test('다음 결제: active·1회차·next_at 1/28 10:00·끝 1/31 → 그 차�
   assert.equal(o.until_to, null);
   assert.equal(o.want_host, null);
   assert.equal(p[0].url, `https://api.portone.io/payments/${encodeURIComponent(o.pay_id)}/billing-key`);
-  assert.deepEqual(p[0].body, { storeId: STORE, billingKey: keys[0].billingKey, orderName: '먼치킨 이용권 1개월 자동 갱신',
+  assert.deepEqual(p[0].body, { storeId: STORE, billingKey: keys[0].billingKey, orderName: '먼치킨 PLUS (봇) 이용권 1개월 자동 갱신',
     customer: { id: 'mDj', name: { full: PAYER.name }, phoneNumber: PAYER.phone, email: PAYER.email }, amount: { total: 3000 }, currency: 'KRW' });
   assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-02T00:00'));
   const sub = subOf(s, 'srenew000001');
@@ -212,7 +212,7 @@ test('실패 세 번(시험 6): FAILED → failing·tries 1·next 1/29 10:00·�
   assert.ok(subOrders(s, 'srenew000001').every((o) => o.state === 'canceled' && o.pay_channel === 'NONE'));
   const stopped = stops(s);
   assert.equal(stopped.length, 1);
-  assert.deepEqual(stopped[0].split('\n'), [STOP, '밤톨', '먼치킨 이용권 1개월 자동 갱신', '까닭: 카드 결제가 3번 되지 않았어요']);
+  assert.deepEqual(stopped[0].split('\n'), [STOP, '밤톨', '먼치킨 PLUS (봇) 이용권 1개월 자동 갱신', '까닭: 카드 결제가 3번 되지 않았어요']);
   assert.ok(!stopped[0].includes(PAYER.name) && !stopped[0].includes('billing'), '알림에 결제하는 분·빌링키 없음');
   const d = deletes(s);
   assert.equal(d.length, 1);
@@ -350,7 +350,7 @@ test('가격(시험 10): 동의 5,000원 묶음 — 6,000원으로 올림 → 5,
     assert.deepEqual(await run(s), { ...ZERO, charged: 1 }, String(now));
     assert.equal(posts(s).length, 1);
     assert.equal(posts(s)[0].body.amount.total, want, String(now));
-    assert.equal(posts(s)[0].body.orderName, '먼치킨 + 추억앨범 이용권 1개월 자동 갱신');
+    assert.equal(posts(s)[0].body.orderName, '먼치킨 PRO 이용권 1개월 자동 갱신');
     const o = subOrders(s, 'sbundle00001')[0];
     assert.equal(o.amount, want);
     assert.equal(o.state, 'paid');
@@ -373,7 +373,7 @@ test('가격 0(RF5·P8): 묶음 가격을 0(준비 중)으로 → POST 0 · stop
   assert.equal(sub.last_error, 'price');
   assert.equal(sub.next_at, null);
   assert.equal(sub.key_gone, true);
-  assert.deepEqual(stops(s).map((t) => t.split('\n')), [[STOP, '밤톨', '먼치킨 + 추억앨범 이용권 1개월 자동 갱신', '까닭: 이용권이 준비 중(가격 0)이라 결제하지 않았어요']]);
+  assert.deepEqual(stops(s).map((t) => t.split('\n')), [[STOP, '밤톨', '먼치킨 PRO 이용권 1개월 자동 갱신', '까닭: 이용권이 준비 중(가격 0)이라 결제하지 않았어요']]);
   s.setNow(NOW + 10 * 60000);
   assert.deepEqual(await run(s), ZERO);
   assert.equal(stops(s).length, 1);
@@ -392,7 +392,7 @@ test('앨범(시험 14 뒤쪽): 구독 앨범이 지워짐(album null · cycle �
   assert.equal(sub.last_error, 'album');
   assert.equal(sub.next_at, null);
   assert.equal(posts(lost.s).length, 0);
-  assert.deepEqual(stops(lost.s).map((t) => t.split('\n')), [[STOP, '밤톨', '추억앨범 이용권 1개월 자동 갱신', '까닭: 추억앨범이 지워졌거나 주인이 바뀌었어요']]);
+  assert.deepEqual(stops(lost.s).map((t) => t.split('\n')), [[STOP, '밤톨', '먼치킨 PLUS (추억앨범) 이용권 1개월 자동 갱신', '까닭: 추억앨범이 지워졌거나 주인이 바뀌었어요']]);
   noSecrets(lost.s, lost.keys);
 
   const other = await prep({ subs: [['sbundle00001', 'mDj', { plan: 'bundle', amount: 5000, album: 'amunchi' }]], ents: BUNDLE_END, albums: [ALBUM], owners: [{ album: 'amunchi', member: 'mEtc', created: 1 }] });

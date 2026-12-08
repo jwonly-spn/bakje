@@ -236,7 +236,7 @@ test('카드 바꾸기(3-5): sub-card → {ok, sub, issue}(sub-start 와 같은 
   assert.deepEqual(Object.keys(a).sort(), ['issue', 'ok', 'sub']);
   assert.match(a.issue.issueId, /^mk-i[a-z0-9]{11}$/);
   assert.notEqual(a.issue.issueId, oldIssue);
-  assert.deepEqual(a.issue, { storeId: STORE, channelKey: BILL_CHANNEL, billingKeyMethod: 'CARD', issueId: a.issue.issueId, issueName: '먼치킨 이용권 1개월 자동 갱신', displayAmount: 3000,
+  assert.deepEqual(a.issue, { storeId: STORE, channelKey: BILL_CHANNEL, billingKeyMethod: 'CARD', issueId: a.issue.issueId, issueName: '먼치킨 PLUS (봇) 이용권 1개월 자동 갱신', displayAmount: 3000,
     currency: 'KRW', redirectUrl: 'https://xn--s22bu18a0ub.com/album/?sub=sswap0000001', offerPeriod: { interval: '1m' }, customerId: 'mDj' });
   assert.equal(a.sub.id, 'sswap0000001');
   assert.equal(a.sub.state, 'active');

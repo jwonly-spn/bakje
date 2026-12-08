@@ -103,13 +103,14 @@ const CORS = {
   'Access-Control-Allow-Headers': 'apikey, authorization, content-type, x-client-info, x-bj-session',
   'Access-Control-Max-Age': '86400'
 };
+// 이름(사람에게 보이는 글 — 카드 결제창 주문 이름·운영자 알림)은 2026-12-08 요금제 이름 PLUS·PRO(사용자 "그대로"). 요금 코드(키)는 그대로 — 사이트 album.js·app.js·ops.js·봇 album-ui.js PLAN_NAME 과 같은 글.
 const PLANS: Record<string, { name: string; products: string[] }> = {
-  munchkin: { name: '먼치킨', products: ['munchkin'] },
-  album: { name: '추억앨범', products: ['album'] },
-  bundle: { name: '먼치킨 + 추억앨범', products: ['munchkin', 'album'] },
+  munchkin: { name: '먼치킨 PLUS (봇)', products: ['munchkin'] },
+  album: { name: '먼치킨 PLUS (추억앨범)', products: ['album'] },
+  bundle: { name: '먼치킨 PRO', products: ['munchkin', 'album'] },
   // 남은 기간에 맞춰 추가(먼치킨을 쓰다가 추억앨범을 더하기 등): 가진 이용권이 끝나는 날까지, 남은 날만큼 낸다(addonQuote)
-  'add-album': { name: '추억앨범 추가', products: ['album'] },
-  'add-munchkin': { name: '먼치킨 추가', products: ['munchkin'] }
+  'add-album': { name: 'PRO로 올리기 (추억앨범 더하기)', products: ['album'] },
+  'add-munchkin': { name: 'PRO로 올리기 (먼치킨 봇 더하기)', products: ['munchkin'] }
 };
 const ADDON: Record<string, { have: string; add: string }> = { 'add-album': { have: 'munchkin', add: 'album' }, 'add-munchkin': { have: 'album', add: 'munchkin' } };
 const MONTHS = [1, 12];

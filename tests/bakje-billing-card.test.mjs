@@ -120,7 +120,7 @@ test('테스트 모드 카드 신청(test_only): 금액은 서버가 · 같은 �
   assert.equal(o.state, 'pending');
   assert.equal(o.pay, 'card');
   assert.equal(o.payAt, null);
-  assert.deepEqual(r.pay, { storeId: STORE, channelKey: CHANNEL, paymentId: 'mk-' + o.id, orderName: '먼치킨 이용권 1개월', totalAmount: 3000, currency: 'KRW', payMethod: 'CARD',
+  assert.deepEqual(r.pay, { storeId: STORE, channelKey: CHANNEL, paymentId: 'mk-' + o.id, orderName: '먼치킨 PLUS (봇) 이용권 1개월', totalAmount: 3000, currency: 'KRW', payMethod: 'CARD',
     redirectUrl: 'https://xn--s22bu18a0ub.com/album/?pay=' + o.id });
   assert.equal(r.bank, undefined, '카드 신청 답에 계좌는 없어요');
   const saved = row(s, o.id);
@@ -136,7 +136,7 @@ test('테스트 모드 카드 신청(test_only): 금액은 서버가 · 같은 �
   assert.equal(three.pay.totalAmount, 30000);
   const b = ok(await s.call('mKg', 'card-start', { plan: 'bundle', months: 12, newAlbum: { label: '먼치', name: '먼치 추억앨범' } }));
   assert.equal(b.pay.totalAmount, 50000);
-  assert.equal(b.pay.orderName, '먼치킨 + 추억앨범 이용권 1년');
+  assert.equal(b.pay.orderName, '먼치킨 PRO 이용권 1년');
   const brow = row(s, b.order.id);
   assert.equal(brow.want_host, null);
   assert.equal(brow.test_only, true);

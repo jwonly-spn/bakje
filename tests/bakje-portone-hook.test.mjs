@@ -382,7 +382,7 @@ test('취소: paid 신청에 Transaction.Cancelled 다섯 번(같은 webhook-id)
   // 포트원에서 취소됨 → 다섯 번 와도 알림 한 번
   s.net.payments[pid] = payment(o, { status: 'CANCELLED', cancelledAt: '2026-12-06T03:00:00Z', amount: { total: 3000, taxFree: 0, vat: 0, supply: 3000, discount: 0, paid: 0, cancelled: 3000, cancelledTaxFree: 0 } });
   for (let i = 0; i < 5; i++) assert.deepEqual(ok(await s.hook('Transaction.Cancelled', { paymentId: pid, cancellationId: 'cancel-test-1' }, { id: 'msg_cancel_0001' })), { ok: true });
-  assert.deepEqual(said(s, '↩️'), [`${CANCEL_HEAD}\n신청 밤톨 · 먼치킨 1개월\n금액 3,000원 · 취소 3,000원`]);
+  assert.deepEqual(said(s, '↩️'), [`${CANCEL_HEAD}\n신청 밤톨 · 먼치킨 PLUS (봇) 1개월\n금액 3,000원 · 취소 3,000원`]);
   assert.equal(row(s, o.id).state, 'paid');
   assert.equal(entOf(s, 'mDj', 'munchkin'), until, '이용 기간 그대로');
   assert.equal(s.db.hits.get('bjwh:msg_cancel_0001'), 5, '한 번만 세기 열쇠 bjwh:<webhook-id>');
@@ -390,7 +390,7 @@ test('취소: paid 신청에 Transaction.Cancelled 다섯 번(같은 webhook-id)
   s.net.payments[pid] = payment(o, { status: 'PARTIAL_CANCELLED', amount: { total: 3000, taxFree: 0, vat: 0, supply: 3000, discount: 0, paid: 2000, cancelled: 1000, cancelledTaxFree: 0 } });
   for (let i = 0; i < 3; i++) ok(await s.hook('Transaction.PartialCancelled', { paymentId: pid }, { id: 'msg_cancel_0002' }));
   assert.equal(said(s, '↩️').length, 2);
-  assert.equal(said(s, '↩️')[1], `${CANCEL_HEAD}\n신청 밤톨 · 먼치킨 1개월\n금액 3,000원 · 취소 1,000원`);
+  assert.equal(said(s, '↩️')[1], `${CANCEL_HEAD}\n신청 밤톨 · 먼치킨 PLUS (봇) 1개월\n금액 3,000원 · 취소 1,000원`);
   assert.equal(entOf(s, 'mDj', 'munchkin'), until);
   // 아직 결제가 안 끝난(기다림) 신청 · 테스트 결제 신청 → 알림 없음 · 상태 그대로
   const t = await cardOrder();
@@ -436,7 +436,7 @@ test('빌링키 지워짐: 포트원에 다시 물어 DELETED 면 active·failin
   assert.equal(a.customer, null);
   assert.equal(a.cycle, 1);
   assert.equal(a.key_hash, sha(keys[0].billingKey), '해시는 남김(같은 키로 다시 켜기 막음은 key_gone 으로 풀림)');
-  assert.deepEqual(said(s, KEY_GONE_HEAD), [`${KEY_GONE_HEAD}\n밤톨\n먼치킨 이용권 1개월 자동 갱신`]);
+  assert.deepEqual(said(s, KEY_GONE_HEAD), [`${KEY_GONE_HEAD}\n밤톨\n먼치킨 PLUS (봇) 이용권 1개월 자동 갱신`]);
   assert.equal(keyGets(s).filter((c) => c.url.endsWith(encodeURIComponent(keys[0].billingKey))).length, 1, '이미 정리한 키는 포트원에 다시 묻지 않음');
   assert.equal(deletes(s).length, 0, '이미 지워진 키 — 우리가 지우지 않음');
   assert.equal(entOf(s, 'mDj', 'munchkin'), END, '이용 기간 그대로');
@@ -446,7 +446,7 @@ test('빌링키 지워짐: 포트원에 다시 물어 DELETED 면 active·failin
   assert.equal(subOf(s, 'sfailing0001').state, 'stopped');
   assert.equal(subOf(s, 'sfailing0001').last_error, 'key');
   assert.equal(subOf(s, 'sfailing0001').key_gone, true);
-  assert.deepEqual(said(s, KEY_GONE_HEAD)[1], `${KEY_GONE_HEAD}\n심사\n먼치킨 이용권 1개월 자동 갱신`);
+  assert.deepEqual(said(s, KEY_GONE_HEAD)[1], `${KEY_GONE_HEAD}\n심사\n먼치킨 PLUS (봇) 이용권 1개월 자동 갱신`);
   // 결제할 때(1/28 10:00) → 멈춘 둘은 결제 없음 · 남은 하나만 · ④ 는 지울 것 없음
   s.setNow(NOW);
   assert.deepEqual(await run(s), { ...ZERO, charged: 1 });
@@ -852,7 +852,7 @@ test('늦은 결제 (다): 예약 결제(active) 답·조회가 끊겨 pending �
   // 취소 알림: 회차 신청이면 회차도
   s.net.payments[o.pay_id] = { ...s.net.payments[o.pay_id], status: 'CANCELLED', amount: { ...s.net.payments[o.pay_id].amount, cancelled: 3000 } };
   ok(await s.hook('Transaction.Cancelled', { paymentId: o.pay_id }));
-  assert.deepEqual(said(s, '↩️'), [`${CANCEL_HEAD}\n신청 밤톨 · 먼치킨 1개월 · 2회차\n금액 3,000원 · 취소 3,000원`]);
+  assert.deepEqual(said(s, '↩️'), [`${CANCEL_HEAD}\n신청 밤톨 · 먼치킨 PLUS (봇) 1개월 · 2회차\n금액 3,000원 · 취소 3,000원`]);
   assert.equal(subOf(s, 'srenew000001').cycle, 2);
   assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-02T00:00'));
   noSecrets(s, keys);
