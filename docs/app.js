@@ -1564,7 +1564,8 @@ function paintMember() {
 // 카드(2026-11-23 변경-1123): card-start(서버가 금액·주문 이름·결제 번호를 정함) → 포트원 V2 결제창(KG이니시스) → card-done(서버가 포트원에 물어 마무리).
 //  카드 단추는 서버 info.card 를 따른다 — show 면 보이고, canPay 가 아니면 눌리지 않고 아래에 안내(심사 중에는 계좌이체). 계좌이체는 전과 같다.
 //  결제하는 분 이름·휴대폰·이메일은 결제창으로만 넘기고 어디에도 저장하지 않는다(이 화면의 메모리에만, 새로 고치면 사라짐).
-const PLAN_NAME = { munchkin: '먼치킨', album: '추억앨범', bundle: '먼치킨 + 추억앨범', 'add-album': '추억앨범 추가', 'add-munchkin': '먼치킨 추가' };
+// 2026-12-08 요금제 이름(사용자 "그대로"): 요금 코드는 그대로 두고 보이는 이름만 — PLUS = 먼치킨 봇만·추억앨범만 · PRO = 먼치킨 + 추억앨범 + 휴대폰 먼치킨(서버 bakje-billing PLANS 와 같은 글)
+const PLAN_NAME = { munchkin: '먼치킨 PLUS (봇)', album: '먼치킨 PLUS (추억앨범)', bundle: '먼치킨 PRO', 'add-album': 'PRO로 올리기 (추억앨범 더하기)', 'add-munchkin': 'PRO로 올리기 (먼치킨 봇 더하기)' };
 const PLAN_STATE = { paid: '확인됐어요', rejected: '거절됐어요', canceled: '취소했어요', test: '테스트 결제(실제 결제 아님)' };
 const wonText = (n) => Number(n || 0).toLocaleString('ko-KR') + '원';
 const dayText = (ms) => { const d = new Date(Number(ms)); return `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}.`; };
@@ -1831,8 +1832,9 @@ async function paintPlan(box, pick = { plan: 'munchkin', months: 1 }) {
     const full = info.prices[pick.plan] * 12;
     parts.push(h('section', { class: 'plan-pick' },
       h('p', { class: 'plan-order-title', text: '이용권 신청' }),
-      seg([['munchkin', '먼치킨만', usable('munchkin')], ['album', '추억앨범만', usable('album')], ['bundle', '먼치킨 + 추억앨범', usable('bundle')]], pick.plan, (v) => again({ ...pick, plan: v })),
+      seg([['munchkin', 'PLUS 먼치킨 봇', usable('munchkin')], ['album', 'PLUS 추억앨범', usable('album')], ['bundle', 'PRO', usable('bundle')]], pick.plan, (v) => again({ ...pick, plan: v })),
       seg([[1, '1개월'], [12, '1년']], pick.months, (v) => again({ ...pick, months: v })),
+      pick.plan === 'bundle' ? h('p', { class: 'field-hint', text: '먼치킨 PRO는 먼치킨 봇 + 추억앨범 + 휴대폰 먼치킨이에요.' }) : null,
       h('p', { class: 'plan-amount', text: wonText(amount) }),
       pick.months === 12 && full > amount ? h('p', { class: 'small ok', text: `한 달씩보다 ${wonText(full - amount)} 아껴요 (한 달 ${wonText(Math.round(amount / 12))}꼴)` }) : null,
       !album ? h('p', { class: 'field-hint', text: '추억앨범 이용권은 앨범을 연결한 DJ 계정만 신청할 수 있어요.' }) : null,
