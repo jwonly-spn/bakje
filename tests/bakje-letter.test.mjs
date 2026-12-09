@@ -1,0 +1,314 @@
+// 함수 bakje-letter(추억앨범 편지함 — 2026-12-09) 시험: node --test tests/bakje-letter.test.mjs
+// index.ts 의 "시험이 따로 읽는 곳"만 잘라(타입은 stripTypeScriptTypes 로 지움) 가짜 DB·가짜 저장소로 돌린다(bakje-beta.test.mjs 꼴).
+// 기준: 기획/추억앨범편지함-20261209/설계.md · 계획.md Task 3·4. 이름은 모두 지어낸 것(DJ 먼치 · 청취자 별사탕·구름빵).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { stripTypeScriptTypes } from 'node:module';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SRC = path.join(ROOT, 'supabase', 'functions', 'bakje-letter', 'index.ts');
+const raw = fs.existsSync(SRC) ? fs.readFileSync(SRC, 'utf8') : '';
+const START = '// ==== 시험이 따로 읽는 곳 시작 ====', END = '// ==== 시험이 따로 읽는 곳 끝 ====';
+const part = raw.indexOf(START) >= 0 ? raw.slice(raw.indexOf(START), raw.indexOf(END)) : '';
+const code = part ? stripTypeScriptTypes(part) + '\nreturn { makeHandler };' : '';
+
+// ---- 시험 값(지어낸 것) ----
+const MIN = 60000, HOUR = 3600000, DAY = 86400000;
+const NOW = Date.parse('2026-12-10T21:00:00+09:00');
+const CLOSED = '지금은 편지함이 닫혀 있어요.', LOGIN = '로그인하고 보내 주세요.', BLOCKED = '지금은 이 편지함에 보낼 수 없어요.';
+const SLOW = '잠깐 쉬었다가 보내 주세요.', FULL = '편지함이 가득 찼어요.', NO_PHOTO_NOW = '지금은 사진을 받을 수 없어요. 글만 보내 주세요.';
+const NOT_SENT = '보내지 못했어요. 다시 보내 주세요.', EMPTY = '사진이나 글을 넣어 주세요.';
+const NAME_LONG = '이름은 20자까지예요.', TEXT_LONG = '글은 300자까지예요.';
+const OWNER_ONLY = '이 앨범의 주인만 볼 수 있어요.', GONE = '이미 지워진 편지예요.';
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const TOK = { dj: 'D'.repeat(43), star: 'S'.repeat(43), cloud: 'C'.repeat(43), other: 'O'.repeat(43) };
+const VID = 'guestdevice-abcdef123456';
+
+// ---- 가짜 Supabase(이 함수가 쓰는 만큼) ----
+function fakeDb(seed = {}) {
+  const T = {
+    bj_albums: [{ id: 'mnchi', name: '먼치 추억앨범', state: 'active', paid_until: null }],
+    bj_album_owners: [{ album: 'mnchi', member: 'mdjdjdjdjdjd' }],
+    bj_ambassadors: [],
+    bj_meta: [],
+    bj_members: [
+      { id: 'mdjdjdjdjdjd', nickname: '먼치', state: 'active' },
+      { id: 'mstarstarsta', nickname: '별사탕', state: 'active' },
+      { id: 'mcloudcloudc', nickname: '구름빵', state: 'active' },
+      { id: 'motherother2', nickname: '', state: 'active' },
+    ],
+    bj_sessions: [
+      { token: sha(TOK.dj), member: 'mdjdjdjdjdjd', expires: NOW + DAY },
+      { token: sha(TOK.star), member: 'mstarstarsta', expires: NOW + DAY },
+      { token: sha(TOK.cloud), member: 'mcloudcloudc', expires: NOW + DAY },
+      { token: sha(TOK.other), member: 'motherother2', expires: NOW + DAY },
+    ],
+    bj_letters: [], bj_letter_blocks: [], jl_watch_alerts: [],
+    junlive_secrets: [{ key: 'ip_salt', value: 'salt-test' }, { key: 'bj_letters_sweep', value: 'sweep-key-test-0123456789abcdef' }],
+  };
+  for (const [k, rows] of Object.entries(seed)) T[k] = structuredClone(rows);
+  const tbl = (n) => (T[n] ||= []);
+  const state = { bytes: 0, hits: new Map(), now: NOW, rpcCalls: [] };
+  function from(name) {
+    const st = { op: 'select', f: [], order: null, limit: null, single: false, vals: null };
+    const keep = (r) => st.f.every((fn) => fn(r));
+    function run() {
+      const rows = tbl(name);
+      if (st.op === 'insert') { for (const v of [].concat(st.vals)) rows.push(structuredClone(v)); return { data: null, error: null }; }
+      if (st.op === 'upsert') {
+        for (const v of [].concat(st.vals)) {
+          const cols = (st.onConflict || 'id').split(',');
+          const old = rows.find((r) => cols.every((c) => r[c] === v[c]));
+          if (old) Object.assign(old, structuredClone(v)); else rows.push(structuredClone(v));
+        }
+        return { data: null, error: null };
+      }
+      if (st.op === 'update') { const hit = rows.filter(keep); for (const r of hit) Object.assign(r, structuredClone(st.vals)); return { data: st.ret ? structuredClone(hit) : null, error: null }; }
+      if (st.op === 'delete') { const gone = rows.filter(keep); T[name] = rows.filter((r) => !keep(r)); return { data: st.ret ? structuredClone(gone) : null, error: null }; }
+      let out = rows.filter(keep);
+      if (st.order) { const [c, asc] = st.order; out = [...out].sort((a, b) => (a[c] < b[c] ? -1 : a[c] > b[c] ? 1 : 0) * (asc ? 1 : -1)); }
+      if (st.limit != null) out = out.slice(0, st.limit);
+      if (st.single) return { data: out[0] ? structuredClone(out[0]) : null, error: null };
+      return { data: structuredClone(out), error: null };
+    }
+    const b = {
+      select() { if (st.op !== 'select') st.ret = true; return b; },
+      insert(v) { st.op = 'insert'; st.vals = v; return b; },
+      upsert(v, o = {}) { st.op = 'upsert'; st.vals = v; st.onConflict = o.onConflict; return b; },
+      update(v) { st.op = 'update'; st.vals = v; return b; },
+      delete() { st.op = 'delete'; return b; },
+      eq(c, v) { st.f.push((r) => r[c] === v); return b; },
+      neq(c, v) { st.f.push((r) => r[c] !== v); return b; },
+      in(c, vs) { st.f.push((r) => vs.includes(r[c])); return b; },
+      lt(c, v) { st.f.push((r) => r[c] != null && r[c] < v); return b; },
+      gt(c, v) { st.f.push((r) => r[c] != null && r[c] > v); return b; },
+      order(c, o = {}) { st.order = [c, o.ascending !== false]; return b; },
+      limit(n) { st.limit = n; return b; },
+      maybeSingle() { st.single = true; return Promise.resolve().then(run); },
+      then(res, rej) { return Promise.resolve().then(run).then(res, rej); },
+    };
+    return b;
+  }
+  const files = new Map(), removed = [], uploads = [];
+  const storage = {
+    from(bucket) {
+      return {
+        createSignedUploadUrl: async (p) => { uploads.push(`${bucket}/${p}`); return { data: { signedUrl: `https://example.supabase.co/storage/v1/object/upload/sign/${bucket}/${p}?token=tk${uploads.length}`, token: 'tk' + uploads.length, path: p }, error: null }; },
+        list: async (folder, o = {}) => {
+          const pre = `${bucket}/${folder}/`;
+          const rows = [...files.entries()].filter(([k]) => k.startsWith(pre)).map(([k, v]) => ({ id: k, name: k.slice(pre.length), metadata: { size: v.size, mimetype: v.mimetype } }));
+          return { data: o.search ? rows.filter((r) => r.name.includes(o.search)) : rows, error: null };
+        },
+        remove: async (paths) => { for (const p of paths) { files.delete(`${bucket}/${p}`); removed.push(`${bucket}/${p}`); } return { data: paths.map((name) => ({ name })), error: null }; },
+        createSignedUrls: async (paths, sec) => ({ data: paths.filter((p) => files.has(`${bucket}/${p}`)).map((p) => ({ path: p, signedUrl: `https://example.supabase.co/storage/v1/object/sign/${bucket}/${p}?token=v&s=${sec}`, error: null })), error: null }),
+      };
+    },
+  };
+  const db = {
+    from,
+    storage,
+    rpc: async (fn, args) => {
+      state.rpcCalls.push(fn);
+      if (fn === 'fp_hit') {
+        const list = (state.hits.get(args.p_key) || []).filter((t) => t > state.now - args.p_seconds * 1000);
+        list.push(state.now); state.hits.set(args.p_key, list);
+        return { data: list.length <= args.p_max, error: null };
+      }
+      if (fn === 'bj_storage_bytes') return { data: state.bytes, error: null };
+      return { data: null, error: { message: 'rpc 없음 ' + fn } };
+    },
+  };
+  return { db, T: () => T, tbl, state, files, removed, uploads, put: (p, size = 200000, mimetype = 'image/jpeg') => files.set('bakje-letters/' + p, { size, mimetype }) };
+}
+
+function setup(seed) {
+  assert.ok(code, '함수 파일이 없어요(supabase/functions/bakje-letter/index.ts)');
+  const f = fakeDb(seed);
+  const handler = new Function(code)().makeHandler({ db: f.db, clock: () => f.state.now });
+  async function call(route, body, { session, ip = '203.0.113.7', method = 'POST', headers = {} } = {}) {
+    const h = { 'content-type': 'application/json', 'x-forwarded-for': ip, ...headers };
+    if (session) h['x-bj-session'] = TOK[session];
+    const res = await handler(new Request('https://example.supabase.co/functions/v1/bakje-letter/' + route, { method, headers: h, body: method === 'GET' ? undefined : JSON.stringify(body || {}) }));
+    return { status: res.status, body: await res.json() };
+  }
+  return { ...f, call };
+}
+const letterOf = (f, id) => f.tbl('bj_letters').find((r) => r.id === id);
+
+// ── 보내기(start·finish) ──
+test('health 는 v 를 알려 준다', async () => {
+  const f = setup();
+  const r = await f.call('health', null, { method: 'GET' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { ok: true, v: 1 });
+});
+
+test('앨범이 보기만이거나 편지함을 껐으면 닫혀 있다', async () => {
+  let f = setup({ bj_albums: [{ id: 'mnchi', name: '먼치', state: 'readonly', paid_until: null }] });
+  let r = await f.call('start', { album: 'mnchi', kind: 'nick', text: '안녕하세요', paper: 'cream' }, { session: 'star' });
+  assert.equal(r.body.ok, false); assert.equal(r.body.error, CLOSED);
+  f = setup({ bj_meta: [{ album: 'mnchi', key: 'letters', value: { off: true, mode: 'member' } }] });
+  r = await f.call('start', { album: 'mnchi', kind: 'nick', text: '안녕하세요' }, { session: 'star' });
+  assert.equal(r.body.error, CLOSED);
+  assert.equal(f.tbl('bj_letters').length, 0);
+});
+
+test('이용 기간이 지난 앨범은 닫힘 — 주인이 엠베서더면 열림', async () => {
+  const albums = [{ id: 'mnchi', name: '먼치', state: 'active', paid_until: NOW - DAY }];
+  let f = setup({ bj_albums: albums });
+  assert.equal((await f.call('start', { album: 'mnchi', kind: 'anon', text: '안녕' }, { session: 'star' })).body.error, CLOSED);
+  f = setup({ bj_albums: albums, bj_ambassadors: [{ member: 'mdjdjdjdjdjd', since: 1 }] });
+  assert.equal((await f.call('start', { album: 'mnchi', kind: 'anon', text: '안녕' }, { session: 'star' })).body.ok, true);
+});
+
+test('로그인한 사람만(처음 값): 세션 없으면 401 · 누구나 모드면 익명·직접 쓰기만', async () => {
+  let f = setup();
+  let r = await f.call('start', { album: 'mnchi', kind: 'anon', text: '안녕', vid: VID });
+  assert.equal(r.status, 401); assert.equal(r.body.error, LOGIN);
+  f = setup({ bj_meta: [{ album: 'mnchi', key: 'letters', value: { mode: 'anyone' } }] });
+  r = await f.call('start', { album: 'mnchi', kind: 'anon', text: '안녕', vid: VID });
+  assert.equal(r.body.ok, true);
+  r = await f.call('start', { album: 'mnchi', kind: 'custom', name: '별빛', text: '안녕', vid: VID });
+  assert.equal(r.body.ok, true);
+  r = await f.call('start', { album: 'mnchi', kind: 'nick', text: '안녕', vid: VID });
+  assert.equal(r.body.ok, false);
+  const rows = f.tbl('bj_letters');
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((x) => x.member === null && typeof x.voter === 'string' && x.voter.length >= 32 && !x.voter.includes(VID)));
+});
+
+test('이름: 닉네임은 계정 닉네임(보낸 name 무시) · 직접 쓰기 20자 · 익명은 빈 이름', async () => {
+  const f = setup();
+  let r = await f.call('start', { album: 'mnchi', kind: 'nick', name: '가짜이름', text: '안녕' }, { session: 'star' });
+  assert.equal(letterOf(f, r.body.id).name, '별사탕');
+  assert.equal(letterOf(f, r.body.id).member, 'mstarstarsta');
+  r = await f.call('start', { album: 'mnchi', kind: 'custom', name: '가'.repeat(21), text: '안녕' }, { session: 'cloud' });
+  assert.equal(r.body.error, NAME_LONG);
+  r = await f.call('start', { album: 'mnchi', kind: 'custom', name: '  달빛 <b>고양이</b>  ', text: '안녕' }, { session: 'cloud' });
+  assert.equal(letterOf(f, r.body.id).name, '달빛 <b>고양이</b>');
+  r = await f.call('start', { album: 'mnchi', kind: 'anon', name: '숨은이름', text: '안녕' }, { session: 'cloud' });
+  assert.equal(letterOf(f, r.body.id).name, '');
+  assert.equal(letterOf(f, r.body.id).kind, 'anon');
+});
+
+test('닉네임이 없는 회원은 닉네임으로 못 보낸다', async () => {
+  const f = setup();
+  const r = await f.call('start', { album: 'mnchi', kind: 'nick', text: '안녕' }, { session: 'other' });
+  assert.equal(r.body.ok, false);
+  assert.match(r.body.error, /닉네임/);
+});
+
+test('글 300자 · 사진도 글도 없으면 거절 · 편지지 색은 목록 밖이면 크림', async () => {
+  const f = setup();
+  assert.equal((await f.call('start', { album: 'mnchi', kind: 'anon', text: '가'.repeat(301) }, { session: 'star' })).body.error, TEXT_LONG);
+  assert.equal((await f.call('start', { album: 'mnchi', kind: 'anon', text: '   ' }, { session: 'star' })).body.error, EMPTY);
+  const ok = await f.call('start', { album: 'mnchi', kind: 'anon', text: '가'.repeat(300), paper: 'gold' }, { session: 'star' });
+  assert.equal(ok.body.ok, true);
+  const row = letterOf(f, ok.body.id);
+  assert.equal(row.paper, 'cream');
+  assert.equal([...row.text].length, 300);
+  const rose = await f.call('start', { album: 'mnchi', kind: 'anon', text: '줄바꿈\r\n둘째 줄', paper: 'rose' }, { session: 'cloud' });
+  assert.equal(letterOf(f, rose.body.id).text, '줄바꿈\n둘째 줄');
+  assert.equal(letterOf(f, rose.body.id).paper, 'rose');
+});
+
+test('막힌 회원·막힌 손님 기기는 못 보낸다', async () => {
+  let f = setup({ bj_letter_blocks: [{ album: 'mnchi', who: 'mstarstarsta', at: 1 }] });
+  let r = await f.call('start', { album: 'mnchi', kind: 'anon', text: '안녕' }, { session: 'star' });
+  assert.equal(r.status, 403); assert.equal(r.body.error, BLOCKED);
+  assert.equal((await f.call('start', { album: 'mnchi', kind: 'anon', text: '안녕' }, { session: 'cloud' })).body.ok, true);
+  // 손님: 처음 보낸 편지의 voter 로 막으면 같은 기기는 못 보냄
+  f = setup({ bj_meta: [{ album: 'mnchi', key: 'letters', value: { mode: 'anyone' } }] });
+  r = await f.call('start', { album: 'mnchi', kind: 'anon', text: '안녕', vid: VID });
+  f.tbl('bj_letter_blocks').push({ album: 'mnchi', who: 'v:' + letterOf(f, r.body.id).voter, at: 1 });
+  f.state.now += 2 * MIN;
+  r = await f.call('start', { album: 'mnchi', kind: 'anon', text: '또 안녕', vid: VID });
+  assert.equal(r.body.error, BLOCKED);
+});
+
+test('같은 회원 1분에 3통까지 — 4통째는 쉬었다가', async () => {
+  const f = setup();
+  for (let i = 0; i < 3; i++) assert.equal((await f.call('start', { album: 'mnchi', kind: 'anon', text: '안녕 ' + i }, { session: 'star' })).body.ok, true);
+  const r = await f.call('start', { album: 'mnchi', kind: 'anon', text: '넷째' }, { session: 'star' });
+  assert.equal(r.status, 429); assert.equal(r.body.error, SLOW);
+  assert.equal((await f.call('start', { album: 'mnchi', kind: 'anon', text: '다른 사람' }, { session: 'cloud' })).body.ok, true);
+  f.state.now += 61000;
+  assert.equal((await f.call('start', { album: 'mnchi', kind: 'anon', text: '1분 뒤' }, { session: 'star' })).body.ok, true);
+});
+
+test('앨범에 남은 편지가 500통이면 가득 참', async () => {
+  const many = Array.from({ length: 500 }, (_, i) => ({ id: 'x' + String(i).padStart(11, '0'), album: 'mnchi', kind: 'anon', name: '', text: 't', state: 'new', created: NOW - HOUR, expires: NOW + DAY }));
+  const f = setup({ bj_letters: many });
+  const r = await f.call('start', { album: 'mnchi', kind: 'anon', text: '안녕' }, { session: 'star' });
+  assert.equal(r.body.error, FULL);
+});
+
+test('저장 공간 800MB 넘으면 사진만 거절 + 운영자 알림 하루 한 번 · 글만은 받음', async () => {
+  const f = setup();
+  f.state.bytes = 800 * 1024 * 1024 + 1;
+  let r = await f.call('start', { album: 'mnchi', kind: 'anon', text: '사진도', photo: true, w: 900, h: 1200 }, { session: 'star' });
+  assert.equal(r.body.ok, false); assert.equal(r.body.error, NO_PHOTO_NOW);
+  r = await f.call('start', { album: 'mnchi', kind: 'anon', text: '또 사진', photo: true, w: 900, h: 1200 }, { session: 'cloud' });
+  assert.equal(r.body.error, NO_PHOTO_NOW);
+  const alerts = f.tbl('jl_watch_alerts');
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].key, 'letters-storage'); assert.equal(alerts[0].level, 'warn');
+  assert.ok(alerts[0].title.length > 0 && alerts[0].body.length <= 1500);
+  r = await f.call('start', { album: 'mnchi', kind: 'anon', text: '글만은 돼요' }, { session: 'star' });
+  assert.equal(r.body.ok, true);
+  assert.equal(f.uploads.length, 0);
+});
+
+test('사진 편지: start → 올리기 주소(state up) → 파일 없이 finish 는 실패 → 올린 뒤 finish 로 new · 7일 뒤 지움', async () => {
+  const f = setup();
+  const r = await f.call('start', { album: 'mnchi', kind: 'nick', text: '하늘 사진이에요', photo: true, w: 900, h: 1200, paper: 'sky' }, { session: 'star' });
+  assert.equal(r.body.ok, true);
+  const id = r.body.id;
+  assert.match(id, /^[a-z0-9]{12}$/);
+  assert.equal(r.body.upload.path, `mnchi/${id}.jpg`);
+  assert.match(r.body.upload.url, /^https:\/\/.*\/storage\/v1\/object\/upload\/sign\/bakje-letters\/mnchi\//);
+  assert.equal(typeof r.body.upload.token, 'string');
+  let row = letterOf(f, id);
+  assert.equal(row.state, 'up'); assert.equal(row.photo, `mnchi/${id}.jpg`);
+  assert.equal(row.photo_w, 900); assert.equal(row.photo_h, 1200);
+  let fin = await f.call('finish', { album: 'mnchi', id });
+  assert.equal(fin.body.ok, false); assert.equal(fin.body.error, NOT_SENT);
+  f.put(`mnchi/${id}.jpg`, 7 * 1024 * 1024);           // 너무 큼
+  fin = await f.call('finish', { album: 'mnchi', id });
+  assert.equal(fin.body.error, NOT_SENT);
+  f.put(`mnchi/${id}.jpg`, 300000);
+  fin = await f.call('finish', { album: 'mnchi', id });
+  assert.equal(fin.body.ok, true);
+  row = letterOf(f, id);
+  assert.equal(row.state, 'new');
+  assert.equal(row.created, NOW);
+  assert.equal(row.expires, NOW + 604800000);
+  assert.equal((await f.call('finish', { album: 'mnchi', id })).body.ok, true, '두 번 불러도 괜찮다');
+});
+
+test('글만 편지는 바로 new(올리기 주소 없음)', async () => {
+  const f = setup();
+  const r = await f.call('start', { album: 'mnchi', kind: 'anon', text: '안녕하세요' }, { session: 'star' });
+  assert.equal(r.body.done, true);
+  assert.equal(r.body.upload, undefined);
+  assert.equal(letterOf(f, r.body.id).state, 'new');
+  assert.equal(letterOf(f, r.body.id).photo, null);
+});
+
+test('올리다 만 지 1시간 넘은 편지는 finish 해도 실패', async () => {
+  const f = setup();
+  const r = await f.call('start', { album: 'mnchi', kind: 'anon', text: '사진', photo: true, w: 10, h: 10 }, { session: 'star' });
+  f.put(`mnchi/${r.body.id}.jpg`);
+  f.state.now += HOUR + 1;
+  assert.equal((await f.call('finish', { album: 'mnchi', id: r.body.id })).body.error, NOT_SENT);
+});
+
+test('함수 파일에 백슬래시-u 글자 표기가 없다(MCP 올리기가 풀어 버림)', () => {
+  assert.ok(raw.length > 0);
+  assert.doesNotMatch(raw, /\\u[0-9a-fA-F{]/);
+});
+
