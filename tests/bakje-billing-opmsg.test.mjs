@@ -417,7 +417,7 @@ test('표(마이그레이션 bakje_op_messages_all · schema.sql): batch 칸·�
   const schema = fs.readFileSync(path.join(ROOT, 'supabase', 'schema.sql'), 'utf8').replace(/\r\n/g, '\n');
   for (const re of [/alter table bj_op_messages add column if not exists batch text;/, /create index if not exists bj_op_messages_batch on bj_op_messages\(batch\) where batch is not null;/,
     /alter table bj_op_messages drop column if exists batch;/, /drop index if exists bj_op_messages_batch;/]) { assert.match(sql, re); assert.match(schema, re); }
-  const tail = (s) => s.slice(s.indexOf('alter table bj_op_messages add column if not exists batch text;'));
+  const tail = (s) => { const t = s.slice(s.indexOf('alter table bj_op_messages add column if not exists batch text;')); const end = t.indexOf('\n-- ==== bakje_letters'); return end < 0 ? t : t.slice(0, end); }; // 뒤에 더해진 구역(편지함 12/9)은 빼고 비교
   assert.ok(tail(sql).length > 100);
   assert.equal(tail(schema), tail(sql), 'schema.sql 맨 끝 구역 = 마이그레이션');
 });
