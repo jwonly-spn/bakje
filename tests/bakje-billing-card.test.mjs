@@ -1097,6 +1097,11 @@ test('12월 무료 추억앨범(v22): 1/1 전엔 엠베서더가 아니어도 �
   // 엠베서더는 그대로 메모 먼치킨 엠베서더
   const m = ok(await s.call('mDj', 'amb-album', { label: '먼치' }));
   assert.equal(s.T.bj_albums.find((x) => x.id === m.album.id).note, '먼치킨 엠베서더');
+  // 운영자가 새 앨범 신청을 껐으면(albumOpen false) 엠베서더가 아닌 분은 403
+  const shut = setup({ now: AFTER_DEC, ambs: [AMB] });
+  shut.T.bj_settings.find((r) => r.key === 'billing').value.albumOpen = false;
+  assert.equal((await shut.call('mEtc', 'amb-album', { label: '달무리' })).status, 403);
+  ok(await shut.call('mDj', 'amb-album', { label: '먼치' }));
   // 12/31 23:59:59 까지(=PAID_FROM 전)
   const last = setup({ now: FREE_END });
   assert.equal(ok(await last.call('mEtc', 'info')).freeAlbum, true);

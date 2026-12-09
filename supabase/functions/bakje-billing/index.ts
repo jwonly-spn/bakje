@@ -1956,6 +1956,7 @@ async function handle(req: Request, now: number) {
     case 'amb-album': {
       const amb = await isAmb(me.id);
       if (!amb && !(now < PAID_FROM)) throw fail(403, FREE_ALBUM_OVER);
+      if (!amb && !(await cfg()).albumOpen) throw fail(403, ALBUM_BETA);   // 운영자가 새 앨범 신청을 껐으면(albumOpen false) 무료 길도 닫힘(검토 M1)
       if ((await ownsOf(me.id)).length) throw fail(400, '이미 추억앨범이 있어요. 내 정보에서 볼 수 있어요.');
       const want = await ambAlbumWant(b, me, now);   // 결제 없는 자동 갱신 첫 회차 새 앨범 신청은 정리하고 연다(고침 라운드 1)
       if (!await hit('bjamb:' + me.id, 10, 1)) throw fail(429, '방금 앨범 만들기를 눌렀어요. 10초 뒤에 다시 해 주세요.');
