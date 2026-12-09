@@ -210,6 +210,111 @@ async function finish(req: Request, now: number) {
   return { ok: true };
 }
 
+// ── DJ 편지함(앨범 주인만) ──
+const OWNER_ONLY = '이 앨범의 주인만 볼 수 있어요.';
+const GONE = '이미 지워진 편지예요.';
+const VIEW_SECONDS = 3600;               // 사진 보기 주소 1시간
+async function needOwner(req: Request, now: number, b: any) {
+  const me = await needMember(req, now);
+  const a = await albumOf(b.album);
+  const own: any = await q(db.from('bj_album_owners').select('member').eq('album', a.id).eq('member', me.id).maybeSingle());
+  if (!own) throw fail(403, OWNER_ONLY);
+  return a;
+}
+async function viewUrls(paths: string[]) {
+  const out = new Map<string, string>();
+  for (let i = 0; i < paths.length; i += 100) {
+    const r: any = await q(db.storage.from(BUCKET).createSignedUrls(paths.slice(i, i + 100), VIEW_SECONDS));
+    for (const x of Array.isArray(r) ? r : []) if (x && typeof x.signedUrl === 'string' && x.signedUrl && !x.error) out.set(x.path, x.signedUrl);
+  }
+  return out;
+}
+async function removePhotos(paths: string[]) {
+  for (let i = 0; i < paths.length; i += 100) await q(db.storage.from(BUCKET).remove(paths.slice(i, i + 100)));
+}
+async function letterOf(album: string, id: unknown) {
+  if (typeof id !== 'string' || !ID_RE.test(id)) throw fail(404, GONE);
+  const row: any = await q(db.from('bj_letters').select('id,album,member,voter,state,photo').eq('id', id).eq('album', album).maybeSingle());
+  if (!row || row.state === 'up') throw fail(404, GONE);
+  return row;
+}
+// 화면에 주는 편지 한 통(회원 번호·기기 표시는 빼고)
+const letterOut = (r: any, urls: Map<string, string>) => {
+  const url = r.photo ? urls.get(r.photo) : null;
+  return { id: r.id, kind: r.kind, name: r.name || '', text: r.text || '', paper: r.paper || 'cream', state: r.state,
+    at: Number(r.created), expires: Number(r.expires), photo: url ? { url, w: r.photo_w ?? null, h: r.photo_h ?? null } : null };
+};
+
+async function owner(route: string, req: Request, now: number) {
+  const b = await readJson(req);
+  const a = await needOwner(req, now, b);
+  switch (route) {
+    // 받은 편지(올리다 만 것·7일 지난 것 빼고 새것 먼저) + 설정 + 막은 수
+    case 'list': {
+      const rows: any[] = await q(db.from('bj_letters').select('id,kind,name,text,paper,state,created,expires,photo,photo_w,photo_h')
+        .eq('album', a.id).neq('state', 'up').gt('expires', now).order('created', { ascending: false }).limit(BOX_MAX));
+      const urls = await viewUrls(rows.map((r) => r.photo).filter(Boolean));
+      const blocks: any[] = await q(db.from('bj_letter_blocks').select('who').eq('album', a.id));
+      const all: any[] = await q(db.from('bj_letters').select('id').eq('album', a.id).limit(BOX_MAX));
+      return { ok: true, letters: rows.map((r) => letterOut(r, urls)), settings: await settingsOf(a.id), blocked: blocks.length, full: all.length >= BOX_MAX };
+    }
+    // 읽음(read) · 배경으로 씀(used) — 씀은 읽음으로 내려가지 않는다
+    case 'mark': {
+      if (b.state !== 'read' && b.state !== 'used') throw fail(400, '요청 모양이 올바르지 않아요.');
+      const row = await letterOf(a.id, b.id);
+      if (row.state === 'used' && b.state === 'read') return { ok: true };
+      await q(db.from('bj_letters').update({ state: b.state }).eq('id', row.id).eq('album', a.id));
+      return { ok: true };
+    }
+    // 지우기(사진 파일까지)
+    case 'remove': {
+      const row = await letterOf(a.id, b.id);
+      if (row.photo) await removePhotos([row.photo]);
+      await q(db.from('bj_letters').delete().eq('id', row.id).eq('album', a.id));
+      return { ok: true };
+    }
+    // 보낸 사람 막기(회원이면 회원, 손님 기기 표시가 있으면 그것도)
+    case 'block': {
+      const row = await letterOf(a.id, b.id);
+      const whos = [row.member, row.voter ? 'v:' + row.voter : null].filter(Boolean);
+      if (whos.length) await q(db.from('bj_letter_blocks').upsert(whos.map((who) => ({ album: a.id, who, at: now })), { onConflict: 'album,who' }));
+      return { ok: true, n: whos.length };
+    }
+    case 'unblock-all': {
+      await q(db.from('bj_letter_blocks').delete().eq('album', a.id));
+      return { ok: true };
+    }
+    // 켜기·끄기(on) · 누가 쓸 수 있나(mode member|anyone) — 모르는 값은 그대로
+    case 'settings': {
+      const cur = await settingsOf(a.id);
+      const on = typeof b.on === 'boolean' ? b.on : cur.on;
+      const mode = b.mode === 'member' || b.mode === 'anyone' ? b.mode : cur.mode;
+      await q(db.from('bj_meta').upsert({ album: a.id, key: 'letters', value: { off: !on, mode, at: now } }, { onConflict: 'album,key' }));
+      return { ok: true, settings: { on, mode } };
+    }
+  }
+  throw fail(404, '찾을 수 없어요.');
+}
+
+// ── 7일 지우기(예약 bj-letters-sweep 이 한 시간마다) ──
+async function sweep(req: Request, now: number) {
+  const key = req.headers.get('x-sweep-key') || '';
+  const r: any = await q(db.from('junlive_secrets').select('value').eq('key', 'bj_letters_sweep').maybeSingle());
+  const want = String(r?.value || '');
+  if (!want || key.length !== want.length || (await sha256hex(key)) !== (await sha256hex(want))) throw fail(403, '열쇠가 맞지 않아요.');
+  let removed = 0;
+  for (let round = 0; round < 50; round++) {
+    const old: any[] = await q(db.from('bj_letters').select('id,photo').lt('expires', now).limit(500));
+    const stuck: any[] = await q(db.from('bj_letters').select('id,photo').eq('state', 'up').lt('created', now - UP_GRACE).limit(500));
+    const rows = [...new Map([...old, ...stuck].map((x) => [x.id, x])).values()];
+    if (!rows.length) break;
+    await removePhotos(rows.map((x) => x.photo).filter(Boolean));
+    for (let i = 0; i < rows.length; i += 100) await q(db.from('bj_letters').delete().in('id', rows.slice(i, i + 100).map((x) => x.id)));
+    removed += rows.length;
+  }
+  return { ok: true, removed };
+}
+
 function makeHandler(deps: { db: any; clock?: () => number }) {
   db = deps.db;
   const clock = deps.clock || Date.now;
@@ -222,6 +327,8 @@ function makeHandler(deps: { db: any; clock?: () => number }) {
         const now = clock();
         if (route === 'start') return json(200, await start(req, now));
         if (route === 'finish') return json(200, await finish(req, now));
+        if (route === 'sweep') return json(200, await sweep(req, now));
+        if (['list', 'mark', 'remove', 'block', 'unblock-all', 'settings'].includes(route)) return json(200, await owner(route, req, now));
       }
       return json(404, { ok: false, error: '찾을 수 없어요.' });
     } catch (e) {

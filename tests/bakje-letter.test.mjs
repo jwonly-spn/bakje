@@ -312,3 +312,127 @@ test('함수 파일에 백슬래시-u 글자 표기가 없다(MCP 올리기가 �
   assert.doesNotMatch(raw, /\\u[0-9a-fA-F{]/);
 });
 
+
+// ── DJ 편지함(list·mark·remove·block·unblock-all·settings) · 7일 지우기(sweep) ──
+const L = (id, o = {}) => ({ id, album: 'mnchi', member: null, voter: null, kind: 'anon', name: '', text: '편지 ' + id, photo: null, photo_w: null, photo_h: null, paper: 'cream', state: 'new', created: NOW - HOUR, expires: NOW - HOUR + 7 * DAY, ...o });
+
+test('주인이 아니면 편지함을 못 본다 · 로그인 안 하면 401', async () => {
+  const f = setup({ bj_letters: [L('aaaaaaaaaaaa')] });
+  let r = await f.call('list', { album: 'mnchi' }, { session: 'star' });
+  assert.equal(r.status, 403); assert.equal(r.body.error, OWNER_ONLY);
+  r = await f.call('list', { album: 'mnchi' });
+  assert.equal(r.status, 401);
+  for (const route of ['mark', 'remove', 'block', 'unblock-all', 'settings']) {
+    r = await f.call(route, { album: 'mnchi', id: 'aaaaaaaaaaaa', state: 'read', on: false }, { session: 'star' });
+    assert.equal(r.status, 403, route);
+  }
+  assert.equal(f.tbl('bj_letters')[0].state, 'new');
+});
+
+test('list: 올리다 만 편지·7일 지난 편지는 빼고 새것 먼저 · 사진은 서명 보기 주소 · 회원 번호·기기 표시는 안 내보냄', async () => {
+  const f = setup({
+    bj_letters: [
+      L('old000000000', { created: NOW - 3 * DAY, expires: NOW + 4 * DAY, member: 'mstarstarsta', kind: 'nick', name: '별사탕', voter: 'v'.repeat(40) }),
+      L('new000000000', { created: NOW - MIN, kind: 'custom', name: '구름', photo: 'mnchi/new000000000.jpg', photo_w: 900, photo_h: 1200, paper: 'sky' }),
+      L('up0000000000', { state: 'up', created: NOW - MIN, photo: 'mnchi/up0000000000.jpg' }),
+      L('gone00000000', { created: NOW - 8 * DAY, expires: NOW - DAY }),
+      L('other0000000', { album: 'other' }),
+    ],
+    bj_albums: [{ id: 'mnchi', name: '먼치', state: 'active', paid_until: null }, { id: 'other', name: '다른', state: 'active', paid_until: null }],
+    bj_letter_blocks: [{ album: 'mnchi', who: 'mcloudcloudc', at: 1 }, { album: 'other', who: 'mstarstarsta', at: 1 }],
+  });
+  f.put('mnchi/new000000000.jpg');
+  const r = await f.call('list', { album: 'mnchi' }, { session: 'dj' });
+  assert.equal(r.body.ok, true);
+  assert.deepEqual(r.body.letters.map((x) => x.id), ['new000000000', 'old000000000']);
+  const [n, o] = r.body.letters;
+  assert.match(n.photo.url, /^https:\/\/.*\/storage\/v1\/object\/sign\/bakje-letters\/mnchi\/new000000000\.jpg/);
+  assert.equal(n.photo.w, 900); assert.equal(n.photo.h, 1200);
+  assert.equal(n.paper, 'sky'); assert.equal(n.kind, 'custom'); assert.equal(n.name, '구름');
+  assert.equal(o.photo, null); assert.equal(o.kind, 'nick'); assert.equal(o.at, NOW - 3 * DAY);
+  assert.equal(o.expires, NOW - 3 * DAY + 7 * DAY);
+  for (const x of r.body.letters) { assert.equal('member' in x, false); assert.equal('voter' in x, false); }
+  assert.deepEqual(r.body.settings, { on: true, mode: 'member' });
+  assert.equal(r.body.blocked, 1);
+  assert.equal(r.body.full, false);
+});
+
+test('mark: 읽음 → 씀, 씀은 읽음으로 안 내려감 · 없는 편지는 이미 지워짐', async () => {
+  const f = setup({ bj_letters: [L('aaaaaaaaaaaa')] });
+  assert.equal((await f.call('mark', { album: 'mnchi', id: 'aaaaaaaaaaaa', state: 'read' }, { session: 'dj' })).body.ok, true);
+  assert.equal(letterOf(f, 'aaaaaaaaaaaa').state, 'read');
+  await f.call('mark', { album: 'mnchi', id: 'aaaaaaaaaaaa', state: 'used' }, { session: 'dj' });
+  assert.equal(letterOf(f, 'aaaaaaaaaaaa').state, 'used');
+  await f.call('mark', { album: 'mnchi', id: 'aaaaaaaaaaaa', state: 'read' }, { session: 'dj' });
+  assert.equal(letterOf(f, 'aaaaaaaaaaaa').state, 'used');
+  const r = await f.call('mark', { album: 'mnchi', id: 'zzzzzzzzzzzz', state: 'read' }, { session: 'dj' });
+  assert.equal(r.status, 404); assert.equal(r.body.error, GONE);
+  assert.equal((await f.call('mark', { album: 'mnchi', id: 'aaaaaaaaaaaa', state: 'up' }, { session: 'dj' })).status, 400);
+});
+
+test('remove: 사진 파일까지 지우고 줄도 지움 · 다시 지우면 이미 지워짐', async () => {
+  const f = setup({ bj_letters: [L('aaaaaaaaaaaa', { photo: 'mnchi/aaaaaaaaaaaa.jpg' })] });
+  f.put('mnchi/aaaaaaaaaaaa.jpg');
+  assert.equal((await f.call('remove', { album: 'mnchi', id: 'aaaaaaaaaaaa' }, { session: 'dj' })).body.ok, true);
+  assert.deepEqual(f.removed, ['bakje-letters/mnchi/aaaaaaaaaaaa.jpg']);
+  assert.equal(f.tbl('bj_letters').length, 0);
+  assert.equal((await f.call('remove', { album: 'mnchi', id: 'aaaaaaaaaaaa' }, { session: 'dj' })).body.error, GONE);
+});
+
+test('block: 그 회원은 못 보냄 · unblock-all 뒤 다시 됨', async () => {
+  const f = setup();
+  const sent = await f.call('start', { album: 'mnchi', kind: 'nick', text: '안녕', vid: VID }, { session: 'star' });
+  assert.equal((await f.call('block', { album: 'mnchi', id: sent.body.id }, { session: 'dj' })).body.ok, true);
+  const whos = f.tbl('bj_letter_blocks').map((x) => x.who).sort();
+  assert.deepEqual(whos, ['mstarstarsta', 'v:' + letterOf(f, sent.body.id).voter].sort());
+  f.state.now += 2 * MIN;
+  assert.equal((await f.call('start', { album: 'mnchi', kind: 'anon', text: '또' }, { session: 'star' })).body.error, BLOCKED);
+  assert.equal((await f.call('list', { album: 'mnchi' }, { session: 'dj' })).body.blocked, 2);
+  assert.equal((await f.call('unblock-all', { album: 'mnchi' }, { session: 'dj' })).body.ok, true);
+  assert.equal(f.tbl('bj_letter_blocks').length, 0);
+  assert.equal((await f.call('start', { album: 'mnchi', kind: 'anon', text: '다시' }, { session: 'star' })).body.ok, true);
+});
+
+test('settings: 끄면 닫힘 · 누구나로 바꾸면 손님도 · 값을 돌려줌', async () => {
+  const f = setup();
+  let r = await f.call('settings', { album: 'mnchi', on: false }, { session: 'dj' });
+  assert.deepEqual(r.body.settings, { on: false, mode: 'member' });
+  assert.equal((await f.call('start', { album: 'mnchi', kind: 'anon', text: '안녕' }, { session: 'star' })).body.error, CLOSED);
+  r = await f.call('settings', { album: 'mnchi', on: true, mode: 'anyone' }, { session: 'dj' });
+  assert.deepEqual(r.body.settings, { on: true, mode: 'anyone' });
+  const meta = f.tbl('bj_meta').filter((m) => m.album === 'mnchi' && m.key === 'letters');
+  assert.equal(meta.length, 1);
+  assert.equal(meta[0].value.off, false); assert.equal(meta[0].value.mode, 'anyone'); assert.equal(meta[0].value.at, NOW);
+  assert.equal((await f.call('start', { album: 'mnchi', kind: 'anon', text: '손님이에요', vid: VID })).body.ok, true);
+  r = await f.call('settings', { album: 'mnchi', mode: 'everyone' }, { session: 'dj' });
+  assert.deepEqual(r.body.settings, { on: true, mode: 'anyone' }, '모르는 값은 그대로');
+});
+
+test('sweep: 열쇠가 틀리면 403 · 7일 지난 편지와 1시간 넘게 올리다 만 편지만 지움(사진 파일까지)', async () => {
+  const f = setup({
+    bj_letters: [
+      L('expired00000', { created: NOW - 8 * DAY, expires: NOW - DAY, photo: 'mnchi/expired00000.jpg' }),
+      L('stuckup00000', { state: 'up', created: NOW - 2 * HOUR, photo: 'mnchi/stuckup00000.jpg' }),
+      L('freshup00000', { state: 'up', created: NOW - 10 * MIN, photo: 'mnchi/freshup00000.jpg' }),
+      L('sixdays00000', { created: NOW - 6 * DAY, expires: NOW + DAY }),
+    ],
+  });
+  for (const id of ['expired00000', 'stuckup00000', 'freshup00000']) f.put(`mnchi/${id}.jpg`);
+  let r = await f.call('sweep', {}, { headers: { 'x-sweep-key': 'wrong-key' } });
+  assert.equal(r.status, 403);
+  r = await f.call('sweep', {});
+  assert.equal(r.status, 403);
+  assert.equal(f.tbl('bj_letters').length, 4);
+  r = await f.call('sweep', {}, { headers: { 'x-sweep-key': 'sweep-key-test-0123456789abcdef' } });
+  assert.equal(r.body.ok, true); assert.equal(r.body.removed, 2);
+  assert.deepEqual(f.tbl('bj_letters').map((x) => x.id).sort(), ['freshup00000', 'sixdays00000']);
+  assert.deepEqual(f.removed.sort(), ['bakje-letters/mnchi/expired00000.jpg', 'bakje-letters/mnchi/stuckup00000.jpg']);
+});
+
+test('sweep: 많아도 100개씩 나눠 지운다', async () => {
+  const rows = Array.from({ length: 250 }, (_, i) => L('e' + String(i).padStart(11, '0'), { created: NOW - 8 * DAY, expires: NOW - DAY, photo: `mnchi/e${String(i).padStart(11, '0')}.jpg` }));
+  const f = setup({ bj_letters: rows });
+  const r = await f.call('sweep', {}, { headers: { 'x-sweep-key': 'sweep-key-test-0123456789abcdef' } });
+  assert.equal(r.body.removed, 250);
+  assert.equal(f.tbl('bj_letters').length, 0);
+});
