@@ -149,7 +149,9 @@ test('마이그레이션 20261207_bakje_gift: 첫 줄 머리말 · schema.sql �
   assert.match(mig.split('\n')[0], /^-- 2026-12-07 bakje_gift: .*올린 날: \(비어 있음/);
   const at = schema.indexOf('\n-- 2026-12-07 bakje_gift:');
   assert.ok(at > 0, 'schema.sql 에 bakje_gift 구역이 없어요');
-  assert.deepEqual(stmts(schema.slice(at)), stmts(mig));
+  // 그 구역 = bakje_gift 머리말부터 다음 마이그레이션 구역("-- 2026-…" 줄) 앞까지(12/9 bakje_subs_monthly 가 뒤에 붙음)
+  const next = schema.indexOf('\n-- 2026-', at + 1);
+  assert.deepEqual(stmts(schema.slice(at, next > 0 ? next : undefined)), stmts(mig));
   assert.deepEqual(stmts(mig), ['alter table bj_orders drop constraint if exists bj_orders_pay_check',
     "alter table bj_orders add constraint bj_orders_pay_check check (pay in ('bank', 'card', 'gift'))"]);
   // 1/1 0시 + 30일 = 한국 1/31 0시(이 시험의 기준 값)

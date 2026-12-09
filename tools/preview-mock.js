@@ -67,7 +67,7 @@
   const notFound = () => new Response('not found', { status: 404 });
   // 서버 info.card(변경-1123): {show, canPay, mode, storeId, channelKey} · card.sub(v7): {show, canPay, channelKey, agreeVer}
   const card = { show: true, canPay: tester, mode: 'test', storeId: 'store-mock', channelKey: 'channel-key-mock' };
-  const subCard = subKind ? { show: true, canPay: true, channelKey: 'channel-key-bill-mock', agreeVer: 'sub-1' } : { show: false, canPay: false, channelKey: '', agreeVer: 'sub-1' };
+  const subCard = subKind ? { show: true, canPay: true, channelKey: 'channel-key-bill-mock', agreeVer: 'sub-1', months: [1] } : { show: false, canPay: false, channelKey: '', agreeVer: 'sub-1', months: [1] };
   const SUB_ON = '자동 갱신이 이미 켜져 있어요. 내 정보 › 이용권에서 바꿀 수 있어요.';
   const SUB_CHECKING = '앞에서 켠 자동 갱신의 결제를 확인하고 있어요. 잠시 뒤 다시 해 주세요.';
   const SUB_NO_PERIOD = '지금 쓰는 이용권이 없어요. 결제하면서 켜 주세요.';
@@ -96,6 +96,7 @@
   function subPick(b) {
     if (!PRODUCTS[b.plan]) return { error: '자동 갱신할 이용권을 골라 주세요.' };
     if (![1, 12].includes(Number(b.months))) return { error: '기간을 골라 주세요.' };
+    if (Number(b.months) !== 1) return { error: '자동 갱신은 1개월 이용권에서만 켤 수 있어요. 1년 이용권은 한 번만 결제해요.' };   // 2026-12-09 KG 검수 — 서버 SUB_MONTHS [1]
     if (b.start !== 'pay' && b.start !== 'key') return { error: '요청 모양이 올바르지 않아요.' };
     const months = Number(b.months), ents = entsNow(), products = PRODUCTS[b.plan];
     const amount = months === 12 ? YEAR[b.plan] : PRICE[b.plan] * months, t = Date.now();

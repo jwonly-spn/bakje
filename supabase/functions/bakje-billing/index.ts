@@ -715,7 +715,7 @@ function subFor(cc: any, me: any) {
   const tester = testerOf(cc, me);
   const show = cc.subOn === 'all' || (cc.subOn === 'testers' && tester);
   const canPay = show && Boolean(me) && Boolean(cc.billChannelKey && storeId) && (cc.mode === 'live' || tester);
-  return { show, canPay, channelKey: show ? cc.billChannelKey : '', agreeVer: SUB_AGREE_VER };
+  return { show, canPay, channelKey: show ? cc.billChannelKey : '', agreeVer: SUB_AGREE_VER, months: SUB_MONTHS };
 }
 // 결제창에서 돌아올 주소(변경-1123 6번, 휴대폰 결제): 화면이 보낸 returnUrl 은 https 이고 주소가 먼치킨.com·www.먼치킨.com 이거나
 //  추억앨범 주소(bj_hosts)일 때만 쓴다 — bakje siteOf(CENTER + bj_hosts)와 같은 판단(고침 5). 아니면 먼치킨.com/album. 그 주소에 ?pay=<신청 번호>(포트원이 paymentId·code·message 를 덧붙임).
@@ -924,7 +924,10 @@ async function recheckCards(member: string, now: number) {
 // ── 자동 갱신 바탕(v7 — 카드 정기결제, 기획/정기결제-20261123 설계안 3·4·6·7장 + 사용자 결정 11/23) ──
 // 숫자는 모두 설계안 것: 끝나기 3일 전 그날 오전 10시(한국) 첫 시도 · 실패 뒤 다음 날 오전 10시 · 3번 다 안 되면 멈춤 · 결제 7일 전 알림
 //  · 잠금 15분 · 카드 등록 전(ready) 하루 · 한 번에 25건.
-const SUB_PLANS = ['munchkin', 'album', 'bundle'];   // 자동 갱신 이용권(더하기 add-* 는 빼기) × 1·12개월(MONTHS)
+const SUB_PLANS = ['munchkin', 'album', 'bundle'];   // 자동 갱신 이용권(더하기 add-* 는 빼기) × 1개월(SUB_MONTHS)
+// 자동 갱신 기간(2026-12-09 KG이니시스 검수 "정기결제는 월 단위만"): 1개월만 · 1년 이용권은 자동 갱신 없이 한 번만 결제(일반결제 — MONTHS 그대로)
+const SUB_MONTHS = [1];
+const SUB_YEAR_NO = '자동 갱신은 1개월 이용권에서만 켤 수 있어요. 1년 이용권은 한 번만 결제해요.';
 const SUB_AGREE_VER = 'sub-1';                         // 동의 글 판
 const RENEW_BEFORE = 3 * DAY, RENEW_HOUR = 10, RENEW_TRIES = 3, NOTICE_BEFORE = 7 * DAY;
 const LOCK_STALE = 15 * 60000, READY_TTL = DAY, RENEW_BATCH = 25;
@@ -1089,13 +1092,14 @@ async function subNow(member: string | null, plan: string, album: string | null)
   }
   return { ents, albumPaid };
 }
-// sub-quote·sub-start 가 같이 씀: 이용권(SUB_PLANS)·기간(1·12)·start(pay|key)·준비 중 검사 → 금액(priceOf) · 앨범(buildOrder 와 같은 고르기) · 끝 · 다음 결제일
+// sub-quote·sub-start 가 같이 씀: 이용권(SUB_PLANS)·기간(SUB_MONTHS — 1개월만, 12/9)·start(pay|key)·준비 중 검사 → 금액(priceOf) · 앨범(buildOrder 와 같은 고르기) · 끝 · 다음 결제일
 //  pay: 결제 뒤 끝(quoteEnd) · 그 3일 전 10시 / key: 지금 끝(subEndOf) · max(지금, 3일 전 10시) — none = 지금 쓰는 기간이 없음(앨범 이용권은 가진 앨범도 있어야)
 async function subPick(b: any, me: any, now: number, c: any) {
   const plan = typeof b.plan === 'string' && SUB_PLANS.includes(b.plan) ? b.plan : '';
   if (!plan) throw fail(400, '자동 갱신할 이용권을 골라 주세요.');
   const months = Number(b.months);
   if (!MONTHS.includes(months)) throw fail(400, '기간을 골라 주세요.');
+  if (!SUB_MONTHS.includes(months)) throw fail(400, SUB_YEAR_NO);
   if (b.start !== 'pay' && b.start !== 'key') throw fail(400, '요청 모양이 올바르지 않아요.');
   if (!c.prices[plan]) throw fail(400, NOT_READY);
   const withAlbum = PLANS[plan].products.includes('album');

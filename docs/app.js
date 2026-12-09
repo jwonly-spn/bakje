@@ -1640,6 +1640,8 @@ const SUB_PLANS = ['munchkin', 'album', 'bundle'];   // 자동 갱신 이용권(
 // 동의 글 판(전체 검토 고침 8): 이 화면이 보여 주는 동의 글(subConsent) 판 — 서버 bakje-billing SUB_AGREE_VER 와 같은 글자. 동의 글을 고치면 같이 올린다
 //  (서버 판과 다르면 sub-start 가 409 — 이 화면이 본 글을 기록하게, info 값을 되돌려 보내지 않음)
 const SUB_AGREE_VER = 'sub-1';
+// 1년 이용권을 고르면 자동 갱신 체크 상자 대신(2026-12-09 KG이니시스 검수 "정기결제는 월 단위만" — 서버 SUB_YEAR_NO 와 같은 뜻)
+const SUB_YEAR_NOTE = '자동 갱신은 1개월 이용권에서만 켤 수 있어요. 1년 이용권은 한 번만 결제해요.';
 const DAY = 86400000;
 const SUB_SOON = 7 * DAY;                            // 결제 7일 전 알림(설계안 — 그 안이면 "곧"·띠)
 const SUB_STOP = '카드 등록을 마치지 못했어요. 다시 해 주세요.';
@@ -1820,7 +1822,7 @@ function renewChoices(info) {
 function subConsent(q, months) {
   const soon = q.soon === true || q.nextAt - serverNow() < SUB_SOON;
   return h('ul', { class: 'sub-consent' },
-    h('li', null, '자동 갱신을 켜면 이용 기간이 끝나기 3일 전에 이 카드로 ', h('b', { text: wonText(q.amount) }), `을 ${months === 12 ? '1년(360일)' : '1개월(30일)'}마다 저절로 결제해요.`),
+    h('li', null, '자동 갱신을 켜면 이용 기간이 끝나기 3일 전에 이 카드로 ', h('b', { text: wonText(q.amount) }), '을 1개월(30일)마다 저절로 결제해요.'),
     h('li', null, '다음 결제: ', soon ? h('b', { text: `곧(${monthDay(q.nextAt)})` }) : [h('b', { text: monthDay(q.nextAt, true) }), ' · 결제 7일 전에 알려 드려요.']),
     h('li', { text: '내 정보 › 이용권에서 언제든 끌 수 있고, 끄면 남은 기간은 그대로 써요.' }),
     h('li', { text: '가격이 오르면 30일 전에 알려 드리고, 동의하지 않으면 자동 갱신이 멈춰요.' }));
@@ -1836,13 +1838,15 @@ function loadQuote(k, body) {
     .finally(() => { subQuoting.delete(k); SUB.draw?.(); });
 }
 const subQuoteView = (q, months) => (q?.amount ? subConsent(q, months) : q?.error ? h('p', { class: 'status bad', text: q.error }) : h('p', { class: 'status', text: '불러오는 중이에요…' }));
-// 결제 칸의 자동 갱신(설계안 8-1 — 결제하는 분 칸 아래): 자동 갱신 이용권(SUB_PLANS × 1·12개월)이고 단추가 열렸고(subCanPay) 켜진 것이 없을 때만 체크 상자.
+// 결제 칸의 자동 갱신(설계안 8-1 — 결제하는 분 칸 아래): 자동 갱신 이용권(SUB_PLANS × 1개월)이고 단추가 열렸고(subCanPay) 켜진 것이 없을 때만 체크 상자.
+//  1년은 자동 갱신 없이 한 번만 결제(2026-12-09 KG이니시스 검수 "정기결제는 월 단위만" — 서버 SUB_MONTHS [1]) → 체크 상자 대신 안내 한 줄(SUB_YEAR_NOTE).
 //  기본 꺼짐 · 켜면 sub-quote 를 불러 바로 아래에 동의 글을 펼치고 aria-describedby 로 잇는다 · 단추 글 "○○원 결제하고 자동 갱신 켜기"(동의 글을 받기 전엔 단추를 끔).
 //  이미 켜져 있으면 체크 상자 대신 안내 한 줄. 켜기 전에는 동의 글도 sub-start 도 없다.
 function subChoice(key, body, info, payBtn, amount, disabled, payer) {
   if (!SUB_PLANS.includes(body.plan) || ![1, 12].includes(body.months)) return null;
   if (subNow(info)) return { el: h('p', { class: 'field-hint', lines: '자동 갱신이 켜져 있어요. 내 정보 › 이용권에서 바꿀 수 있어요.' }), on: () => false };
   if (!subCanPay(info)) return null;
+  if (body.months !== 1) { SUB.on = false; return { el: h('p', { class: 'field-hint', lines: SUB_YEAR_NOTE }), on: () => false }; }
   const id = 'sub-' + key, tid = id + '-terms';
   const qBody = { plan: body.plan, months: body.months, ...(body.album ? { album: body.album } : {}), start: 'pay' };
   const qKey = JSON.stringify(qBody);
@@ -2457,7 +2461,7 @@ const STEPS = {
     const plans = info ? renewChoices(info) : [];
     if (!info || !subCanPay(info) || !plans.length) return { title: '자동 갱신 켜기', back: 'plan', body: [h('p', { class: 'acct-lead', lines: !info || !subCanPay(info) ? CARD_LATER : '지금 쓰는 이용권이 없어요. 결제하면서 켜 주세요.' })] };
     const plan = plans.includes(x.plan) ? x.plan : plans[0];
-    const months = [1, 12].includes(x.months) ? x.months : 1;
+    const months = 1;   // 자동 갱신은 1개월만(12/9 KG 검수 — 서버 SUB_MONTHS)
     const album = plan !== 'munchkin' ? (info.owns || [])[0] : null;
     const qBody = { plan, months, ...(album ? { album } : {}), start: 'key' };
     const qKey = JSON.stringify(qBody);
@@ -2470,8 +2474,7 @@ const STEPS = {
     const seg = (label, items, cur, on) => h('div', { class: 'seg plan-seg', role: 'group', 'aria-label': label }, items.map(([v, text]) =>
       h('button', { type: 'button', class: v === cur ? 'on' : '', 'aria-pressed': String(v === cur), onclick: () => on(v) }, text)));
     const segs = [
-      seg('이용권 종류', plans.map((k) => [k, { munchkin: 'PLUS 먼치킨 봇', album: 'PLUS 추억앨범', bundle: 'PRO' }[k]]), plan, (v) => again({ plan: v }, '이용권 종류')),
-      seg('기간', [[1, '1개월'], [12, '1년']], months, (v) => again({ months: v }, '기간'))];
+      seg('이용권 종류', plans.map((k) => [k, { munchkin: 'PLUS 먼치킨 봇', album: 'PLUS 추억앨범', bundle: 'PRO' }[k]]), plan, (v) => again({ plan: v }, '이용권 종류'))];
     const form = h('form', { class: 'stack', noValidate: true, onsubmit: (e) => {
       e.preventDefault();
       busy(btn, st, async () => {
@@ -2488,7 +2491,7 @@ const STEPS = {
     return {
       title: '자동 갱신 켜기', back: 'plan',
       focus: x.seg ? null : segs[0].querySelector('[aria-pressed="true"]'),
-      body: [h('p', { class: 'acct-lead', text: '지금 쓰는 이용권이 끝나기 전에 카드로 저절로 이어서 결제해요.' }), h('section', { class: 'plan-sub' }, segs, form)],
+      body: [h('p', { class: 'acct-lead', text: '지금 쓰는 이용권이 끝나기 전에 카드로 1개월씩 저절로 이어서 결제해요.' }), h('section', { class: 'plan-sub' }, segs, form)],
       after: () => {
         SUB.draw = draw;
         if (!SUB.q[qKey] && !subQuoting.has(qKey)) loadQuote(qKey, qBody);

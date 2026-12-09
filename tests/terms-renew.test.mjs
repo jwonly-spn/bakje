@@ -26,7 +26,11 @@ test('약관: 자동 갱신 — 고른 분만 · 3일 전 오전 10시 · 다음
   assert.match(T, /끝나기 3일 전, 그날 오전 10시/);
   assert.match(T, /다음 날 오전 10시에 다시/);
   assert.match(T, /모두 3번/);
-  assert.match(T, /1년 = 360일/);
+  // 자동 갱신은 1개월만(2026-12-09 KG이니시스 검수 "정기결제는 월 단위만") — 1년 이용권은 한 번만 결제
+  assert.match(T, /1개월 = 30일/);
+  assert.ok(!T.includes('1년 = 360일'), '자동 갱신 1년 줄이 남아 있어요');
+  assert.match(itemOf(terms, 'li', '직접 켠 분만'), /카드로 결제하는 1개월 이용권\(/);
+  assert.match(T, /1년 이용권은 자동 갱신 없이 한 번만 결제해요/);
   // 결제 7일 전 알림은 사이트·먼치킨 프로그램 띠로만(메일은 과제 15 뒤에 더함)
   const notice = itemOf(terms, 'li', '7일 전');
   assert.match(notice, /사이트와 먼치킨 프로그램의 알림 띠/);

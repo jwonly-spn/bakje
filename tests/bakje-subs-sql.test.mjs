@@ -583,3 +583,15 @@ test('billingKey·webhookRequest 의 기본 번호는 차례에서 나오지 않
   // 직접 준 id 는 그대로
   assert.equal(webhookRequest('x', {}, { id: 'msg_given' }).headers.get('webhook-id'), 'msg_given');
 });
+
+// ---- 2026-12-09 bakje_subs_monthly: 자동 갱신은 1개월만(KG이니시스 검수 "정기결제는 월 단위만") — schema.sql 끝 구역 = 마이그레이션 ----
+test('마이그레이션 20261209_bakje_subs_monthly: bj_subs months check 를 1 만 · schema.sql 끝 구역과 같은 문장', () => {
+  const mig = read(path.join(ROOT, 'supabase', 'migrations', '20261209_bakje_subs_monthly.sql'));
+  const strip = (sql) => sql.split('\n').map((l) => l.replace(/--.*$/, '')).join('\n').split(';').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  assert.match(mig.split('\n')[0], /^-- 2026-12-09 bakje_subs_monthly: /);
+  assert.deepEqual(strip(mig), ['alter table bj_subs drop constraint if exists bj_subs_months_check',
+    'alter table bj_subs add constraint bj_subs_months_check check (months = 1)']);
+  const at = SCHEMA_RAW.replace(/\r\n/g, '\n').indexOf('\n-- 2026-12-09 bakje_subs_monthly:');
+  assert.ok(at > 0, 'schema.sql 에 bakje_subs_monthly 구역이 없어요');
+  assert.deepEqual(strip(SCHEMA_RAW.replace(/\r\n/g, '\n').slice(at)), strip(mig));
+});

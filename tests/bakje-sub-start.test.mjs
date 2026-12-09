@@ -77,7 +77,10 @@ const orderSeed = (id, member, nick, more = {}) => ({ id, member, nick, plan: 'm
 test('sub-quote: 결제와 함께(pay) = 지금 값 · 결제 뒤 끝(quoteEnd) · 그 3일 전 10시 / 1년 / 자동 갱신만(key) = 지금 끝 · 3일 안이면 지금(soon) · 아무것도 안 바꿈', async () => {
   const s = setup({ now: NOW, card: SUB_LIVE });
   assert.deepEqual(ok(await s.call('mDj', 'sub-quote', { plan: 'bundle', months: 1, start: 'pay' })), { ok: true, amount: 5000, nextAt: K('2027-01-28T10:00'), end: K('2027-01-31T00:00'), soon: false });
-  assert.deepEqual(ok(await s.call('mDj', 'sub-quote', { plan: 'bundle', months: 12, start: 'pay' })), { ok: true, amount: 50000, nextAt: K('2027-12-24T10:00'), end: K('2027-12-27T00:00'), soon: false });
+  // 1년은 자동 갱신 없음(2026-12-09 KG이니시스 검수 "정기결제는 월 단위만") — 400 · 아무것도 안 바꿈
+  const year = await s.call('mDj', 'sub-quote', { plan: 'bundle', months: 12, start: 'pay' });
+  assert.equal(year.status, 400);
+  assert.equal(year.body.error, '자동 갱신은 1개월 이용권에서만 켤 수 있어요. 1년 이용권은 한 번만 결제해요.');
   assert.equal(s.T.bj_subs.length, 0);
   assert.equal(s.T.bj_orders.length, 0);
   assert.equal(s.net.calls.length, 0);
@@ -170,14 +173,15 @@ test('sub-start pay 값: 카드 등록 창 값(issue)은 서버가 정함 · bj_
   assert.equal(r.order.subCycle, 1);
   assert.equal(s.net.calls.length, 0);
   assert.equal(s.db.hits.get('bjsb:mDj'), 1, '1시간 10번 열쇠 bjsb:');
-  // 1년
+  assert.equal(r.issue.offerPeriod.interval, '1m');
+  // 1년은 자동 갱신 없음(2026-12-09 KG이니시스 검수 "정기결제는 월 단위만") — 400 · 구독 줄·신청·포트원 부름 0
   const y = setup({ now: NOW, card: SUB_LIVE });
-  const ry = ok(await start(y, 'mDj', { plan: 'munchkin', months: 12 }));
-  assert.equal(ry.issue.offerPeriod.interval, '1y');
-  assert.equal(ry.issue.issueName, '먼치킨 PLUS (봇) 이용권 1년 자동 갱신');
-  assert.equal(ry.issue.displayAmount, 30000);
-  assert.equal(y.T.bj_orders[0].amount, 30000);
-  assert.equal(y.T.bj_orders[0].months, 12);
+  const ry = await start(y, 'mDj', { plan: 'munchkin', months: 12 });
+  assert.equal(ry.status, 400);
+  assert.equal(ry.body.error, '자동 갱신은 1개월 이용권에서만 켤 수 있어요. 1년 이용권은 한 번만 결제해요.');
+  assert.equal(y.T.bj_subs.length, 0);
+  assert.equal(y.T.bj_orders.length, 0);
+  assert.equal(y.net.calls.length, 0);
 });
 
 test('sub-start 돌아올 주소: 추억앨범 주소면 그 주소 + ?sub= · 섞여 온 sub·billingKey·pay 등은 뺌(RETURN_DROP) · 모르는 주소는 먼치킨.com/album · card-start 도 billingKey·sub 를 뺌', async () => {
@@ -236,6 +240,9 @@ test('sub-start 거절: subOn off·테스트 모드 보통 회원 403 · agree �
   await bad(409, '화면을 새로 고친 뒤 다시 해 주세요.', { ...base, agree: true, agreeVer: '' });
   await bad(400, null, { ...AGREE, ...base, plan: 'add-album' });
   await bad(400, null, { ...AGREE, ...base, months: 3 });
+  // 1년은 자동 갱신 없음(12/9 KG 검수) — 결제와 함께(pay)도 자동 갱신만(key)도 400 · 구독 줄·신청을 만들지 않음
+  await bad(400, '자동 갱신은 1개월 이용권에서만 켤 수 있어요. 1년 이용권은 한 번만 결제해요.', { ...AGREE, ...base, months: 12 });
+  await bad(400, '자동 갱신은 1개월 이용권에서만 켤 수 있어요. 1년 이용권은 한 번만 결제해요.', { ...AGREE, ...base, months: 12, start: 'key' });
   await bad(400, null, { ...AGREE, ...base, start: 'later' });
   await bad(400, NO_PERIOD, { ...AGREE, ...base, start: 'key' });
   await bad(401, null, { ...AGREE, ...base }, null);
@@ -330,15 +337,7 @@ test('처음 켜기 성공(시험 1·2): 빌링키 조회 → 잠가 저장 → 
   assert.equal(hooks.length, 1);
   assert.equal(hooks[0].split('\n')[0], '🔁 자동 결제 5,000원');
   assert.ok(!s.net.hooks.some((t) => t.includes('💳')));
-  // 1년: 기간 12/27 · 다음 결제 12/24 10시
-  const y = setup({ now: NOW, card: SUB_LIVE, albums: [ALBUM], owners: [OWN] });
-  const yr = await turnOn(y, 'mDj', { plan: 'bundle', months: 12 });
-  assert.equal(ok(yr.res).state, 'active');
-  assert.equal(posts(y)[0].body.amount.total, 50000);
-  assert.equal(posts(y)[0].body.orderName, '먼치킨 PRO 이용권 1년 자동 갱신');
-  assert.equal(entOf(y, 'mDj', 'munchkin'), K('2027-12-27T00:00'));
-  assert.equal(entOf(y, 'mDj', 'album'), K('2027-12-27T00:00'));
-  assert.equal(subOf(y, yr.r.sub.id).next_at, K('2027-12-24T10:00'));
+  // 1년 자동 갱신은 없음(12/9 KG 검수) — 켜기 시작에서 400(위 sub-start pay 값 시험)
 });
 
 test('TEST 채널·test_only(시험 3): 테스트 모드에서 켠 구독(test_only) + TEST 키 → 신청 test·이용권 없음·구독 active·next_at 1/28 · 🧪 알림 / 채널이 구독과 어긋난 키(테스트 구독 + LIVE · 진짜 구독 + TEST)는 붙이지 않음(전체 검토 고침 1 — P3 꼴)', async () => {
