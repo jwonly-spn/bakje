@@ -25,7 +25,7 @@ test('health: v 8 · card true · receipt true · sub true', async () => {
   const res = await s.handler(new Request(URL_FN + '/health'));
   const j = await res.json();
   assert.equal(res.status, 200);
-  assert.equal(j.v, 8);
+  assert.equal(j.v, 9);
   assert.equal(j.card, true);
   assert.equal(j.receipt, true);
   assert.equal(j.amb, true);
@@ -1007,7 +1007,7 @@ test('health: amb true', async () => {
   const s = setup();
   const j = await (await s.handler(new Request(URL_FN + '/health'))).json();
   assert.equal(j.amb, true);
-  assert.equal(j.v, 8);
+  assert.equal(j.v, 9);
 });
 
 test('엠베서더: munchkin-pass 가 운영자처럼 늘 있음(2100-12-31 · bundle · ambassador) — 이용권 줄은 만들지 않음 · 풀면 다음 물음부터 원래대로', async () => {
@@ -1053,12 +1053,8 @@ test('엠베서더: info 는 ambassador true · 이용권 둘 다 2100-12-31 로
   assert.deepEqual(etc.ents, {});
 });
 
-test('엠베서더 앨범(amb-album): 엠베서더만 · 돈·신청 없이 앨범·주소·주인 · 결제 끝나는 날 = 12/31 무료 끝 · 하나만', async () => {
+test('엠베서더 앨범(amb-album): 돈·신청 없이 앨범·주소·주인 · 결제 끝나는 날 = 12/31 무료 끝 · 하나만', async () => {
   const s = setup({ now: BEFORE_DEC, ambs: [AMB] });
-  // 엠베서더가 아니면 403(아무것도 안 생김)
-  const no = await s.call('mEtc', 'amb-album', { label: '달무리', name: '달무리 앨범' });
-  assert.equal(no.status, 403);
-  assert.equal(s.T.bj_albums.length, 0);
   // 주소 이름 검사는 album-name 과 같다
   assert.equal((await s.call('mDj', 'amb-album', { label: '' })).status, 400);
   assert.equal((await s.call('mDj', 'amb-album', { label: 'Bad Name!' })).status, 400);
@@ -1082,6 +1078,44 @@ test('엠베서더 앨범(amb-album): 엠베서더만 · 돈·신청 없이 앨�
   const again = await s.call('mDj', 'amb-album', { label: '먼치둘' });
   assert.equal(again.status, 400);
   assert.equal(s.T.bj_albums.length, 1);
+});
+
+test('12월 무료 추억앨범(v22): 1/1 전엔 엠베서더가 아니어도 누구나 하나 · 메모 12월 무료 · 1/1 0시부터는 엠베서더만', async () => {
+  const s = setup({ now: AFTER_DEC, ambs: [AMB] });
+  const i = ok(await s.call('mEtc', 'info'));
+  assert.equal(i.freeAlbum, true);
+  assert.equal(i.ambassador, false);
+  const r = ok(await s.call('mEtc', 'amb-album', { label: '달무리', name: '달무리 앨범' }));
+  const a = s.T.bj_albums.find((x) => x.id === r.album.id);
+  assert.equal(a.paid_until, FREE_END);
+  assert.equal(a.note, '12월 무료');
+  assert.equal(r.album.paidUntil, FREE_END);
+  assert.deepEqual(s.T.bj_album_owners.map((o) => [o.album, o.member]), [[a.id, 'mEtc']]);
+  assert.equal(s.T.bj_orders.length, 0, '신청 줄은 생기지 않아요');
+  assert.equal(s.T.bj_entitlements.length, 0, '이용권 줄도 생기지 않아요');
+  assert.equal((await s.call('mEtc', 'amb-album', { label: '달무리둘' })).status, 400, '앨범은 하나만');
+  // 엠베서더는 그대로 메모 먼치킨 엠베서더
+  const m = ok(await s.call('mDj', 'amb-album', { label: '먼치' }));
+  assert.equal(s.T.bj_albums.find((x) => x.id === m.album.id).note, '먼치킨 엠베서더');
+  // 운영자가 새 앨범 신청을 껐으면(albumOpen false) 엠베서더가 아닌 분은 403
+  const shut = setup({ now: AFTER_DEC, ambs: [AMB] });
+  shut.T.bj_settings.find((r) => r.key === 'billing').value.albumOpen = false;
+  assert.equal((await shut.call('mEtc', 'amb-album', { label: '달무리' })).status, 403);
+  ok(await shut.call('mDj', 'amb-album', { label: '먼치' }));
+  // 12/31 23:59:59 까지(=PAID_FROM 전)
+  const last = setup({ now: FREE_END });
+  assert.equal(ok(await last.call('mEtc', 'info')).freeAlbum, true);
+  ok(await last.call('mEtc', 'amb-album', { label: '마지막' }));
+  // 1/1 0시부터는 엠베서더가 아니면 403(아무것도 안 생김) · 엠베서더는 그대로 됨
+  const j = setup({ now: PAID_FROM, ambs: [AMB] });
+  assert.equal(ok(await j.call('mEtc', 'info')).freeAlbum, false);
+  assert.equal(ok(await j.call('mEtc', 'prices')).freeAlbum, false);
+  const no = await j.call('mEtc', 'amb-album', { label: '달무리', name: '달무리 앨범' });
+  assert.equal(no.status, 403);
+  assert.equal(no.body.error, '추억앨범 무료 만들기는 12월 31일까지였어요. 이용권을 신청하면 앨범을 만들 수 있어요.');
+  assert.equal(j.T.bj_albums.length, 0);
+  ok(await j.call('mDj', 'amb-album', { label: '먼치' }));
+  assert.equal(j.T.bj_albums.length, 1);
 });
 
 test('엠베서더 앨범: 이름을 비우면 "<닉네임> 추억앨범" · 이미 쓰는 주소 409 · 기다리는 새 앨범 신청이 있으면 409', async () => {
