@@ -88,6 +88,7 @@ const ICONS = {
 //  이름 앞 작은 그림 + 이름 뒤 글 배지(DJ · 리스너 — 화면 읽기는 배지 글을 읽는다)
 const ROLE_ICON = { owner: ['mic', 'DJ', 'role-owner'], dj: ['mic', 'DJ', 'role-dj'], fan: ['headphones', '리스너', 'role-fan'] };
 const SOCIAL = '../bakje-social/';
+const LETTER = '../bakje-letter/';   // 편지함(2026-12-09)
 function icon(name, cls = '') {
   const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   el.setAttribute('viewBox', '0 0 24 24');
@@ -331,10 +332,10 @@ async function fetchFeed(fresh) {
   } catch { /* 함수로 */ }
   return (await call('feed')).snap;
 }
-async function put(file, blob) {
+async function put(file, blob, bucket = 'bakje') {
   let res;
   try {
-    res = await fetch(`${SB}/storage/v1/object/upload/sign/bakje/${file.path}?token=${encodeURIComponent(file.token)}`, {
+    res = await fetch(`${SB}/storage/v1/object/upload/sign/${bucket}/${file.path}?token=${encodeURIComponent(file.token)}`, {
       method: 'PUT', body: blob,
       headers: { apikey: KEY, 'Content-Type': 'image/jpeg', 'cache-control': 'max-age=31536000', 'x-upsert': 'false' }
     });
@@ -949,7 +950,8 @@ function render() {
         h('h1', { class: 'pf-name', text: profileName() }),
         S.owner ? h('div', { class: 'pf-actions' },
           h('button', { class: 'btn soft', type: 'button', text: '프로필 편집', onclick: () => openSettings() }),
-          h('button', { class: 'btn soft', type: 'button', text: '새 게시물', onclick: () => openComposer() })) : null),
+          h('button', { class: 'btn soft', type: 'button', text: '새 게시물', onclick: () => openComposer() })) : null,
+        letterSlot()),
       h('ul', { class: 'pf-stats' },
         stat(counts.all, '게시물'), stat(counts.board, '박제판'), stat(hearts, '하트', 'stat-hearts'))),
     h('div', { class: 'pf-bio' },
@@ -1931,6 +1933,7 @@ function afterLogin(message) {
   toast(message);
   if (S.me && !S.me.nickname) openAccount('nickname', { join: true });
   else { closeAccount(); afterJoin(); }
+  letterAfterLogin();
 }
 // 가입·로그인을 다 마친 뒤: 서버에 로그인 맡겨 두기(예전 가입 창의 DJ 고르기 값이 남아 있으면 지운다 — 고르기는 2026-11-23 없앰)
 function afterJoin() {
@@ -2558,6 +2561,169 @@ async function startMembers(pageReady) {
   if (PAY_BACK) await payBack(PAY_BACK);
 }
 
+
+// ---------- 편지함 — 청취자가 DJ 에게 편지(2026-12-09) ----------
+// 사진 1장 + 글 300자 + 이름(먼치킨 닉네임·익명·직접 쓰기). DJ는 송출·이 앨범에서 읽고 방송 배경으로 쓴다(받은 뒤 7일 지움).
+// 열렸는지는 함수가 아니라 rpc bj_letters_box(머리말 없는 GET — 함수 호출 수를 안 씀). 보내기 = 함수 bakje-letter start → (사진이면 비공개 칸 PUT) → finish.
+// 서버 약속: supabase/functions/bakje-letter/index.ts · 설계 기획\추억앨범편지함-20261209\설계.md
+const LETTER_TEXT_MAX = 300, LETTER_NAME_MAX = 20;
+const LETTER_SENT = '방송 중에 DJ가 배경으로 띄울 수도 있어요. 보낸 편지는 7일 뒤 저절로 지워져요.';
+const LETTER_BAD_PHOTO = '이 사진은 열 수 없어요. 다른 사진을 골라 주세요.';
+const LETTER_NOT_SENT = '보내지 못했어요. 다시 보내 주세요.';
+const LETTER_CLOSED = '지금은 편지함이 닫혀 있어요.';
+const chars = (v) => [...String(v || '')].length;
+async function letterBoxInfo() {
+  try {
+    const r = await fetch(`${SB}/rest/v1/rpc/bj_letters_box?` + new URLSearchParams({ p_album: ALBUM, apikey: KEY }), { cache: 'no-store' });
+    const j = r.ok ? await r.json() : null;
+    if (j && typeof j === 'object') return { open: j.open === true, mode: j.mode === 'anyone' ? 'anyone' : 'member', n: Number(j.n) || 0, last: Number(j.last) || 0 };
+  } catch { /* 닫힌 것으로 */ }
+  return { open: false, mode: 'member', n: 0, last: 0 };
+}
+function letterSlot() {
+  if (!S.letterEl) S.letterEl = h('div', { class: 'pf-letter', id: 'letter-slot' });
+  paintLetterSlot();
+  return S.letterEl;
+}
+function paintLetterSlot() {
+  if (!S.letterEl) return;
+  S.letterEl.replaceChildren(...(S.letterInfo?.open ? [h('button', { class: 'letter-send btn soft', type: 'button', onclick: () => openLetterComposer() }, icon('letter'), h('span', { text: '편지 보내기' }))] : []));
+}
+function letterSay(el, message, bad = false) { el.replaceChildren(h('span', { lines: message })); el.classList.toggle('bad', !!bad); }
+// 로그인 창에서 돌아오면(카카오도 같은 탭) 쓰던 편지 창을 다시 — 30분 안에만
+function letterAfterLogin() {
+  const t = Number(ss.get('bj_letter_next') || 0);
+  ss.del('bj_letter_next');
+  if (t && Date.now() - t < 1800000 && S.me) openLetterComposer();
+}
+// 처음 열 때: 편지함이 열렸으면 단추 · 주소에 ?letter 가 있으면 쓰기 창(DJ 가 나눠 준 편지함 주소)
+async function letterStart() {
+  S.letterInfo = await letterBoxInfo();
+  paintLetterSlot();
+  if (param('letter') !== null) {
+    history.replaceState(history.state, '', urlWith({ letter: null }));
+    openLetterComposer();
+  }
+}
+async function openLetterComposer() {
+  if ($('dialog.letter-composer')) return;
+  const info = await letterBoxInfo();
+  S.letterInfo = info; paintLetterSlot();
+  if (!info.open) { toast(LETTER_CLOSED, true); return; }
+  if (info.mode === 'member' && !S.me) {
+    if (!S.members) { toast('지금은 로그인할 수 없어요. 조금 뒤에 다시 해 주세요.', true); return; }
+    ss.set('bj_letter_next', String(Date.now()));
+    history.replaceState(history.state, '', urlWith({ letter: '1' }));   // 카카오에서 돌아와도 다시 쓰기 창
+    toast('로그인하면 편지를 보낼 수 있어요.');
+    openAccount('login');
+    return;
+  }
+  const nick = S.me?.nickname || '';
+  let kind = nick ? 'nick' : 'anon', paper = 'cream', photo = null, busy = false, preparing = false;
+  const nameSeg = h('div', { class: 'seg wide', role: 'radiogroup', 'aria-label': '보내는 이름' });
+  const custom = h('input', { class: 'input', id: 'lt-name', maxlength: String(LETTER_NAME_MAX), placeholder: '예: 먼치', autocomplete: 'off' });
+  const customBox = h('div', { class: 'stack' }, custom);
+  const text = h('textarea', { class: 'input', id: 'lt-text', rows: '6', maxlength: String(LETTER_TEXT_MAX), placeholder: 'DJ에게 하고 싶은 말을 적어 주세요.' });
+  const count = h('span', { class: 'muted small lt-count', 'aria-live': 'polite' });
+  const fileInput = h('input', { type: 'file', accept: 'image/*', class: 'hidden', id: 'lt-pick' });
+  const photoBox = h('div', { class: 'letter-photo' });
+  const papers = h('div', { class: 'papers', role: 'radiogroup', 'aria-label': '편지지 색' });
+  const status = h('p', { class: 'status', role: 'status' });
+  const submit = h('button', { class: 'btn primary', type: 'submit', text: '보내기' });
+  function paintName() {
+    const opts = [...(nick ? [['nick', '먼치킨 닉네임']] : []), ['anon', '익명'], ['custom', '직접 쓰기']];
+    nameSeg.replaceChildren(...opts.map(([k, label]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(kind === k), class: kind === k ? 'on' : '',
+      onclick: () => { kind = k; paintName(); if (k === 'custom') custom.focus(); } }, label)));
+    customBox.hidden = kind !== 'custom';
+  }
+  const nameHint = () => kind === 'nick' ? `${nick} 이름으로 보내요.` : kind === 'anon' ? '이름 없이 보내요.' : '';
+  const hint = h('p', { class: 'field-hint' });
+  function paintHint() { hint.textContent = nameHint(); hint.hidden = !hint.textContent; }
+  function paintCount() { count.textContent = `${chars(text.value)}/${LETTER_TEXT_MAX}`; }
+  function paintPapers() {
+    papers.replaceChildren(...PAPERS.map(([k, label]) => h('button', {
+      type: 'button', role: 'radio', 'aria-checked': String(paper === k), 'aria-label': label + ' 편지지',
+      class: `swatch paper-${k}` + (paper === k ? ' on' : ''), onclick: () => { paper = k; paintPapers(); }
+    })));
+  }
+  function paintPhoto() {
+    if (preparing) { photoBox.replaceChildren(h('div', { class: 'thumb' }, h('span', { class: 'spin' }))); return; }
+    photoBox.replaceChildren(photo
+      ? h('div', { class: 'thumb' }, h('img', { src: photo.preview, alt: '고른 사진' }),
+        h('div', { class: 'thumb-tools' }, h('span'), h('button', { type: 'button', 'aria-label': '사진 빼기', onclick: () => { URL.revokeObjectURL(photo.preview); photo = null; paintPhoto(); } }, icon('close'))))
+      : h('label', { class: 'thumb add', for: 'lt-pick' }, icon('photo'), h('span', { text: '사진 고르기' })));
+  }
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (!file) return;
+    preparing = true; paintPhoto(); status.textContent = '';
+    try {
+      const { img, url } = await readImage(file);
+      try {
+        let out = await shrink(img, 2048, 0.88);
+        if (out.blob.size > 5900000) out = await shrink(img, 1600, 0.8);
+        if (photo) URL.revokeObjectURL(photo.preview);
+        photo = { blob: out.blob, w: out.w, h: out.h, preview: URL.createObjectURL(out.blob) };
+      } finally { URL.revokeObjectURL(url); }
+    } catch { letterSay(status, LETTER_BAD_PHOTO, true); }
+    finally { preparing = false; paintPhoto(); }
+  });
+  text.addEventListener('input', paintCount);
+  const dirty = () => !!photo || !!text.value.trim();
+  const maybeLeave = async () => !dirty() || confirmBox('쓰던 편지를 버리고 닫을까요?', '닫기', true);
+  const sentView = () => h('div', { class: 'letter-sent' },
+    h('span', { class: 'letter-sent-ic' }, icon('check')),
+    h('h3', { text: '편지를 보냈어요' }),
+    h('p', { class: 'muted', lines: LETTER_SENT }),
+    h('div', { class: 'row center' },
+      h('button', { class: 'btn', type: 'button', text: '닫기', onclick: () => d.dismiss() }),
+      h('button', { class: 'btn primary', type: 'button', text: '한 통 더 쓰기', onclick: () => { d.dismiss(); openLetterComposer(); } })));
+  const form = h('form', { class: 'composer-form', onsubmit: async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    if (preparing) { status.textContent = '사진을 준비하고 있어요. 잠깐만 기다려 주세요.'; return; }
+    const body = text.value.trim();
+    if (!photo && !body) { letterSay(status, '사진이나 글을 넣어 주세요.', true); text.focus(); return; }
+    if (kind === 'custom' && !custom.value.trim()) { letterSay(status, '이름을 적어 주세요.', true); custom.focus(); return; }
+    busy = true; submit.disabled = true; status.classList.remove('bad'); status.textContent = '보내는 중…';
+    let r;
+    try {
+      r = await call(LETTER + 'start', { method: 'POST', session: !!S.session, body: {
+        album: ALBUM, kind, name: kind === 'custom' ? custom.value : '', text: text.value, paper, photo: !!photo,
+        ...(photo ? { w: photo.w, h: photo.h } : {}), vid: S.vid } });
+    } catch (err) {
+      if (err.status === 401 && S.session) dropSession();
+      letterSay(status, err.message, true); busy = false; submit.disabled = false; return;
+    }
+    try {
+      if (r.upload) {
+        status.textContent = '사진 올리는 중…';
+        await put({ path: r.upload.path, token: r.upload.token }, photo.blob, 'bakje-letters');
+        await call(LETTER + 'finish', { method: 'POST', body: { album: ALBUM, id: r.id } });
+      }
+      if (photo) URL.revokeObjectURL(photo.preview);
+      photo = null; text.value = '';
+      form.replaceChildren(head, h('div', { class: 'sheet-body' }, sentView()));
+    } catch { letterSay(status, LETTER_NOT_SENT, true); }
+    finally { busy = false; submit.disabled = false; }
+  } });
+  const head = h('div', { class: 'sheet-head' }, h('h2', { text: '편지 보내기' }),
+    h('button', { class: 'icon-btn', type: 'button', 'aria-label': '닫기', onclick: async () => { if (!busy && (await maybeLeave())) d.dismiss(); } }, icon('close')));
+  form.append(head,
+    h('div', { class: 'sheet-body stack' },
+      h('p', { class: 'field-hint', lines: `${profileName()}에게 사진 한 장과 짧은 글을 보내요. 사진이나 글 하나만 보내도 돼요.` }),
+      h('span', { class: 'label', text: '보내는 이름' }), nameSeg, customBox, hint,
+      h('span', { class: 'label', text: '사진 (한 장)' }), photoBox, fileInput,
+      h('div', { class: 'lt-head' }, h('label', { for: 'lt-text', text: '글' }), count), text,
+      h('span', { class: 'label', text: '편지지' }), papers),
+    h('div', { class: 'sheet-foot' }, status, submit));
+  nameSeg.addEventListener('click', paintHint);
+  paintName(); paintHint(); paintCount(); paintPapers(); paintPhoto();
+  const d = sheet(form, { cls: 'composer letter-composer', label: '편지 보내기', sticky: true, onClose: () => { if (photo) URL.revokeObjectURL(photo.preview); } });
+  d.addEventListener('cancel', async (e) => { e.preventDefault(); if (!busy && (await maybeLeave())) d.dismiss(); });
+}
+
 // ---------- 실시간 뽑기판(2026-11-10) ----------
 // 먼치킨 뽑기판이 판이 바뀔 때마다 서버(bakje-pick)에 보내면 서버가 공개 버킷 snap/<앨범>/pick.json 을 새로 쓴다(끝나면 state done, 지우면 파일 없음).
 // LIVE: 프로필 아래·탭 위에 카드 — 화면이 보일 때만 3초마다 다시 받는다. 끝난 판: "지난 뽑기판"(접어 둠, 보고 있던 판이 끝나면 펼친 채로), 1분마다.
@@ -2785,12 +2951,13 @@ function noAlbum(message) {
   render();
   startPick();
   let pageReady;
-  startMembers(new Promise((r) => { pageReady = r; }));
+  const membersDone = startMembers(new Promise((r) => { pageReady = r; }));
   await refresh();
   const p = param('p');
   if (p && findPost(p)) openViewer(p, { push: false });
   else if (p) history.replaceState(null, '', urlWith({ p: null }));
   pageReady();
+  membersDone.catch(() => { /* 회원 없이도 */ }).then(letterStart);
   countVisit();
   checkOwner();
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - (S.feed?.snapAt || 0) > 30000) refresh(); });

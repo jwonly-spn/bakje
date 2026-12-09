@@ -1,7 +1,7 @@
 // 박제관 사이트(docs/)를 GitHub(jwonly-spn/bakje)에 올리고 GitHub Pages 로 연다.
 // 이 PC의 GitHub 로그인(git credential manager)을 쓴다. 비밀 값은 출력하지 않는다.
 // 사용: node tools/deploy.cjs "커밋 메시지" [--domain]
-//  - app.js·styles.css 주소 뒤에 내용 해시(?v=)를 붙여, 올리자마자 새 화면이 보이게 한다.
+//  - app.js·styles.css·letter-draw.js 주소 뒤에 내용 해시(?v=)를 붙여, 올리자마자 새 화면이 보이게 한다.
 //  - --domain: 한이준.com(DOMAIN)으로 연다 — docs/CNAME·404 를 도메인 맨 앞(/) 기준으로 쓰고 Pages 사용자 도메인을 맞춘다.
 //    후이즈 DNS(A @ → GitHub Pages 4개, CNAME www → jwonly-spn.github.io)를 먼저 해 둬야 한다. 한 번 켜면 그 뒤로는 docs/CNAME 이 있으면 저절로.
 'use strict';
@@ -36,6 +36,7 @@ function stamp() {
   let html = fs.readFileSync(file, 'utf8');
   html = html.replace(/href="styles\.css(\?v=[0-9a-f]+)?"/, `href="styles.css?v=${hash8('styles.css')}"`)
     .replace(/src="app\.js(\?v=[0-9a-f]+)?"/, `src="app.js?v=${hash8('app.js')}"`)
+    .replace(/src="letter-draw\.js(\?v=[0-9a-f]+)?"/, `src="letter-draw.js?v=${hash8('letter-draw.js')}"`)
     .replace(/<meta property="og:image" content="[^"]*">/, `<meta property="og:image" content="${SITE}profile.webp">`);
   fs.writeFileSync(file, html);
   // 없는 주소 → 앨범 첫 화면(github.io 는 /bakje/, 한이준.com 은 /)
@@ -45,7 +46,7 @@ function stamp() {
 }
 
 (async () => {
-  for (const f of ['docs/index.html', 'docs/app.js', 'docs/styles.css', 'docs/404.html', 'docs/.nojekyll']) if (!fs.existsSync(path.join(ROOT, f))) throw Error(f + ' 이 없어요.');
+  for (const f of ['docs/index.html', 'docs/app.js', 'docs/styles.css', 'docs/letter-draw.js', 'docs/404.html', 'docs/.nojekyll']) if (!fs.existsSync(path.join(ROOT, f))) throw Error(f + ' 이 없어요.');
   const risky = spawnSync('cmd', ['/c', 'dir', '/s', '/b', ROOT], {encoding: 'utf8'}).stdout.split(/\r?\n/).filter(p => /(\.pem|\.env|관리자키|secret|private|등록코드)/i.test(p));
   if (risky.length) throw Error('비밀 파일로 보이는 파일이 있어요: ' + risky.join(', '));
   stamp();

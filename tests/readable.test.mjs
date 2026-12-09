@@ -57,3 +57,10 @@ test('약관·방침: 한 항목에 붙은 문장은 줄로 나눈다(뜻은 그
     for (const t of items) assert.ok(!/[가-힣)"][.?!](<\/b>)? [가-힣(<"]/.test(t), `${f}: 줄을 안 나눈 곳 — ${t.slice(0, 60)}`);
   }
 });
+
+test('편지함 안내 글(2026-12-09)도 문장마다 줄 — 보냄·사진 못 엶·못 보냄', () => {
+  const re = splitterOf(app);
+  const constOf = (name) => { const m = new RegExp(`const ${name} = '([^']+)';`).exec(app); assert.ok(m, name + ' 이 없어요'); return m[1]; };
+  for (const name of ['LETTER_SENT', 'LETTER_BAD_PHOTO', 'LETTER_NOT_SENT']) assert.equal(constOf(name).split(re).length, 2, name);
+  assert.ok(app.includes('lines: LETTER_SENT'));
+});

@@ -1099,3 +1099,23 @@ p, li, dd, dt, label, td, th, figcaption, .notice, .field-hint, .acct-lead, .sta
 h1, h2, h3, .plan-order-title, .sheet-head h2, .empty-title { text-wrap: balance; }
 .pf-bio p { max-width: 36em; }
 .doc p, .doc li, .doc .doc-lead { max-width: 42em; }
+
+/* 편지함 — 청취자가 DJ 에게 편지(2026-12-09) */
+.pf-letter:empty { display: none; }
+.letter-send .ic { width: 18px; height: 18px; }
+.letter-composer .lt-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.letter-composer .lt-head label { margin-top: 0; }
+.letter-composer textarea { resize: vertical; min-height: 132px; }
+.letter-photo { display: flex; }
+.letter-photo .thumb { width: 120px; height: 160px; }
+.letter-sent { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 28px 8px 20px; text-align: center; }
+.letter-sent h3 { margin: 0; font-size: 18px; font-weight: 700; }
+.letter-sent p { margin: 0; }
+.letter-sent-ic { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--surface-2); color: var(--blue); }
+.letter-sent-ic .ic { width: 28px; height: 28px; stroke-width: 2.4; }
+.letter-sent .row { gap: 8px; margin-top: 8px; justify-content: center; }
+@media (max-width: 735px) {
+  .pf { grid-template-areas: "avatar name" "avatar stats" "bio bio" "actions actions" "letter letter"; }
+  .pf-letter { grid-area: letter; }
+  .pf-letter .letter-send { width: 100%; min-height: 36px; }
+}
