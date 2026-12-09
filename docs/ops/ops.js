@@ -1,5 +1,5 @@
 // 추억앨범 · 입금 확인(운영자 앱) — 아이폰 홈 화면에 추가해서 쓴다. 푸시 알림은 홈 화면 앱에서만 된다(iOS 16.4+).
-// 서버: bakje(회원 로그인) · bakje-billing(입금 목록·확인·알림 기기 · "회원" 탭 — 회원 목록·먼치킨 엠베서더 주기·풀기, 2026-11-28) · bakje-beta(추억앨범 베타테스터 신청 — "베타" 탭). 세션은 이 앱 저장소(localStorage)에만.
+// 서버: bakje(회원 로그인) · bakje-billing(입금 목록·확인·알림 기기 · "회원" 탭 — 회원 목록·먼치킨 엠베서더 주기·풀기, 2026-11-28). 세션은 이 앱 저장소(localStorage)에만.
 'use strict';
 const SB = 'https://aksegkhhugqvvaidgvro.supabase.co/functions/v1/';
 // 2026-12-08 요금제 이름(사용자 "그대로"): 요금 코드는 그대로 두고 보이는 이름만 — PLUS = 먼치킨 봇만·추억앨범만 · PRO = 먼치킨 + 추억앨범 + 휴대폰 먼치킨(서버 bakje-billing PLANS 와 같은 글)
@@ -18,9 +18,10 @@ const ls = {
   set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} }
 };
 // 화면(탭) — 주소 끝 #msgs 처럼 열면 그 화면부터(운영자 메시지 확인 알림을 누르면 /ops/#msgs, 2026-11-28)
-const TABS = { wait: '확인할 것', done: '처리한 것', beta: '베타테스터', mem: '회원', msgs: '보낸 메시지', set: '설정' };
+// 베타 탭은 2026-12-09 없앰(사용자 "베타테스터 신청도 전부 없애고" — 추억앨범은 12월 31일까지 누구나 무료) · 옛 #beta 주소는 확인할 것으로
+const TABS = { wait: '확인할 것', done: '처리한 것', mem: '회원', msgs: '보낸 메시지', set: '설정' };
 const tabOfHash = () => { const k = location.hash.slice(1); return Object.hasOwn(TABS, k) ? k : 'wait'; };
-const S = { session: ls.get('ops_session'), me: null, tab: tabOfHash(), data: null, busy: false, devices: null, beta: null, betaErr: '', members: null, membersErr: '', mFilter: 'all', mQuery: '',
+const S = { session: ls.get('ops_session'), me: null, tab: tabOfHash(), data: null, busy: false, devices: null, members: null, membersErr: '', mFilter: 'all', mQuery: '',
   msgs: null, msgsErr: '', drafts: {} };
 
 // ---------- 작은 도구 ----------
@@ -50,7 +51,6 @@ function h(tag, attrs, ...kids) {
 const ICONS = {
   wait: ['M3.5 13.5h4.8l1.6 3h4.2l1.6-3h4.8', 'M6 5h12l2.5 8.5V19H3.5v-5.5z'],
   done: ['M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z', 'M8 12.4l2.8 2.8L16.2 9.6'],
-  beta: ['M12 3.6l2.6 5.2 5.7.8-4.15 4 1 5.7L12 16.6l-5.15 2.7 1-5.7-4.15-4 5.7-.8z'],
   mem: ['M9 4.8a3.2 3.2 0 1 0 0 6.4a3.2 3.2 0 1 0 0-6.4z', 'M3 19.2c.5-3.2 2.9-5.2 6-5.2s5.5 2 6 5.2', 'M16.3 6.4a2.6 2.6 0 1 1 0 5.2', 'M17.2 14.2c2.1.3 3.5 1.9 3.9 4.6'],
   msgs: ['M5.5 5.5h13a2.5 2.5 0 0 1 2.5 2.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16V8a2.5 2.5 0 0 1 2.5-2.5z', 'M3.6 7.4l8.4 6.1 8.4-6.1'],
   set: ['M4 7h9', 'M18 7h2', 'M4 17h3', 'M12 17h8', 'M15.5 4.8a2.2 2.2 0 1 0 0 4.4a2.2 2.2 0 1 0 0-4.4z', 'M9.5 14.8a2.2 2.2 0 1 0 0 4.4a2.2 2.2 0 1 0 0-4.4z'],
@@ -117,7 +117,6 @@ async function call(fn, body, timeout = 20000) {
   return j;
 }
 const bill = (action, extra = {}) => call('bakje-billing', { action, ...extra });
-const beta = (action, extra = {}) => call('bakje-beta', { action, ...extra });
 
 // 확인 창(<dialog>)
 //  fields(2026-11-29 엠베서더 앨범 주소): [{key, label, value, placeholder, suffix, hint, max}] — 있으면 답이 {value: input 칸 글, [key]: 그 칸 글} 모양
@@ -145,15 +144,15 @@ function ask({ title, lines = [], ok = '확인', cancel = '취소', danger = fal
 
 // ---------- 화면 ----------
 function render() {
-  const restore = keepStrips(), refocus = keepFocus();
+  const refocus = keepFocus();
   app.replaceChildren();
   document.body.classList.remove('tabs-on');
   if (!standalone() && isIOS() && !ls.get('ops_skip_install')) return app.append(installView());
   if (!S.session) return app.append(loginView());
   document.body.classList.add('tabs-on');
-  const view = { wait: waitView, done: doneView, beta: betaView, mem: membersView, msgs: msgsView }[S.tab] || settingsView;
+  const view = { wait: waitView, done: doneView, mem: membersView, msgs: msgsView }[S.tab] || settingsView;
   app.append(header(), view(), tabs());
-  restore(); refocus();
+  refocus();
 }
 // 1분마다 다시 그려도 쓰던 찾기 칸은 그대로(글자·커서 자리)
 function keepFocus() {
@@ -170,16 +169,10 @@ function go(key) {
   try { history.replaceState(null, '', key === 'wait' ? location.pathname + location.search : '#' + key); } catch {}
   render();
   if (!same) scrollTo(0, 0);
-  if (key === 'beta') loadBeta().then(render);
   if (key === 'mem') loadMembers().then(render);
   if (key === 'msgs') loadMsgs().then(render);
 }
 addEventListener('hashchange', () => { const k = tabOfHash(); if (k !== S.tab) go(k); });
-// 1분마다 다시 그려도 옆으로 넘겨 보던 사진 줄 자리는 그대로(베타 탭)
-function keepStrips() {
-  const at = new Map([...app.querySelectorAll('.shots[data-id]')].map((el) => [el.dataset.id, el.scrollLeft]));
-  return () => { for (const el of app.querySelectorAll('.shots[data-id]')) { const x = at.get(el.dataset.id); if (x) el.scrollLeft = x; } };
-}
 
 function installView() {
   return h('section', { class: 'install' },
@@ -236,13 +229,12 @@ function header() {
 // 아래 탭 막대(엄지 닿는 곳) — 그림 + 이름 + 기다리는 수
 function tabs() {
   const n = (S.data?.waiting || []).length;
-  const nb = (S.beta?.apps || []).filter((a) => a.state === 'wait').length;
   const tab = (key, label, count = 0) => h('button', { type: 'button', class: 'tab' + (S.tab === key ? ' on' : ''), 'aria-current': S.tab === key ? 'page' : null,
     'aria-label': count ? `${label}, ${count}개` : label, onclick: () => go(key) },
     h('span', { class: 'tab-ico' }, icon(key), count ? h('span', { class: 'badge', 'aria-hidden': 'true', text: count > 99 ? '99+' : String(count) }) : null),
     h('span', { class: 'tab-label', text: label }));
   return h('nav', { class: 'tabbar', 'aria-label': '화면 고르기' },
-    h('div', { class: 'tabbar-in' }, tab('wait', '확인할 것', n), tab('done', '처리한 것'), tab('beta', '베타', nb), tab('mem', '회원'), tab('msgs', '메시지')));
+    h('div', { class: 'tabbar-in' }, tab('wait', '확인할 것', n), tab('done', '처리한 것'), tab('mem', '회원'), tab('msgs', '메시지')));
 }
 
 function waitView() {
@@ -311,208 +303,9 @@ function doneView() {
   }));
 }
 
-// ---------- 추억앨범 베타테스터(bakje-beta) ----------
-// 신청(스푼 닉네임·하고 싶은 말·첨부한 박제 사진·편지 3~10장 · 옛 화면 신청은 주소 이름·앨범 이름도)을 보고 운영자가 [뽑기]·[넘기기].
-//  뽑으면 12월 31일까지 무료 이용권이 바로 생긴다. 주소가 있는 신청은 서버가 앨범·주소도 바로 만들고,
-//  주소가 없는 신청(11/26 쉬운 신청 — 주소는 뽑힌 뒤에)은 뽑힌 분이 주소를 정할 때 앨범이 생긴다(카드 "주소를 정하길 기다려요" · 서버 needAddress).
-//  0원 결제 기록은 만들지 않는다 — 뽑힌 기록은 이 탭에만 보인다(11/25).
-//  사진은 비공개 칸의 1시간짜리 보기 주소라 이 앱 안에서만 크게 본다. 모집이 끝난 날부터 30일 뒤 [지난 신청 정리하기](개인정보처리방침).
-const BETA_STATE = { wait: ['기다림', 'blue'], picked: ['뽑힘', 'green'], passed: ['넘김', 'gray'], canceled: ['취소', 'gray'] };
-const PURGE_AFTER = 30 * 86400000;
-const albumHost = (label) => `${label}.먼치킨.com`;
+// 작은 도구(옛 베타 구역에 있던 것 — 회원·메시지 탭이 같이 씀)
 const md = (ms) => { const d = new Date(Number(ms)); return `${d.getMonth() + 1}월 ${d.getDate()}일`; };
-let acting = null;   // 지금 처리 중인 일 { id, kind } — 두 번 누르기 막기('head' = 모집 열기·닫기·정리)
-
-// 사진 보기 주소는 불러올 때마다 새로 온다(1시간짜리) — 같은 사진은 50분 동안 처음 주소를 그대로 써서 1분마다 다시 내려받지 않게
-const shotUrls = new Map();
-function steadyUrl(u) {
-  const key = String(u).split('?')[0], now = Date.now(), had = shotUrls.get(key);
-  if (had && now - had.at < 50 * 60000) return had.url;
-  shotUrls.set(key, { url: u, at: now });
-  return u;
-}
-
-function betaView() {
-  const b = S.beta;
-  if (!b) return S.betaErr
-    ? h('div', { class: 'empty' }, h('p', { text: S.betaErr }), h('button', { class: 'link', type: 'button', text: '다시 불러오기', onclick: () => loadBeta().then(render) }))
-    : h('p', { class: 'empty', text: '불러오는 중이에요…' });
-  const apps = b.apps || [];
-  const of = (s) => apps.filter((a) => a.state === s);
-  const wait = of('wait'), picked = of('picked'), passed = of('passed'), canceled = of('canceled');
-  const part = (title, list, card) => (list.length ? [h('h2', { text: `${title} ${list.length}` }), h('div', { class: 'list' }, list.map(card))] : []);
-  return h('section', { class: 'beta' },
-    betaHead(b, apps),
-    !apps.length ? h('p', { class: 'empty', text: '아직 신청이 없어요.' }) : [
-      wait.length ? [h('h2', { text: `기다리는 신청 ${wait.length}` }), h('div', { class: 'list' }, wait.map(betaCard))] : h('h2', { text: '기다리는 신청이 없어요' }),
-      part('뽑은 분', picked, betaCard),
-      part('넘긴 신청', passed, betaCard),
-      part('취소한 신청', canceled, betaRow)]);
-}
-
-// 위 칸: 모집 상태 · 뽑힘 B / 10 · 남은 자리 · [모집 열기]/[모집 닫기] · 모집이 끝나고 30일 뒤 [지난 신청 정리하기]
-function betaHead(b, apps) {
-  const now = Date.now();
-  // 모집이 끝난 때 = 운영자가 닫았거나 10명이 차서 닫힌 때(closedAt). 서버 ops-purge 도 닫혀 있고 closedAt 이 있을 때만 정리한다.
-  //  기한(12/31)이 지났는데 닫지 않았으면 끝난 날이 없다 → [모집 닫기]로 끝난 날을 남긴다.
-  const endAt = !b.open && b.closedAt != null ? b.closedAt : null;
-  const late = now > b.until;
-  const [stateText, tone] = b.open ? ['모집 중', 'green'] : endAt == null && !late && b.left > 0 ? ['시작 전', 'gray'] : ['모집 끝', 'gray'];
-  const busy = acting?.id === 'head' ? acting.kind : '';
-  let action;
-  const closeBtn = () => h('button', { class: 'btn wide', type: 'button', disabled: !!acting, text: busy === 'open' ? '닫는 중…' : '모집 닫기', onclick: () => setBetaOpen(false) });
-  if (b.open) action = closeBtn();
-  else if (endAt == null && late) action = [h('p', { class: 'muted small', lines: `모집 기한(${md(b.until)})이 지났어요. 모집을 닫으면 기한부터 30일 뒤 지난 신청을 정리할 수 있어요.` }), closeBtn()];
-  else if (b.left <= 0) action = h('p', { class: 'muted small', text: `${b.seats}명을 다 뽑아 모집이 끝났어요.` });
-  else if (late) action = h('p', { class: 'muted small', text: `모집 기한(${md(b.until)})이 지났어요.` });
-  else action = h('button', { class: 'btn wide' + (endAt == null ? ' primary' : ''), type: 'button', disabled: !!acting, text: busy === 'open' ? '여는 중…' : '모집 열기', onclick: () => setBetaOpen(true) });   // 끝난 모집을 다시 열 때는 회색(정리 단추와 겹치지 않게)
-  let tidy = null;
-  if (endAt != null && apps.length) {
-    const due = endAt + PURGE_AFTER;
-    const left = apps.some((a) => a.state !== 'picked' || (a.photos || []).length || a.msg);
-    if (!left) tidy = h('p', { class: 'muted small', text: '지난 신청을 정리했어요.' });
-    else if (now >= due) tidy = h('div', { class: 'tidy' },
-      h('b', { text: '모집이 끝난 지 30일이 지났어요' }),
-      h('p', { class: 'small', text: '개인정보처리방침에 적은 대로 지난 신청을 정리해 주세요.' }),
-      h('button', { class: 'btn danger wide', type: 'button', disabled: !!acting, text: busy === 'purge' ? '정리하는 중…' : '지난 신청 정리하기', onclick: purgeBeta }));
-    else tidy = h('p', { class: 'muted small', text: `${md(due)}부터 지난 신청을 정리할 수 있어요(모집이 끝나고 30일 뒤).` });
-  }
-  return h('div', { class: 'beta-head' },
-    h('div', { class: 'card-top' }, h('b', { class: 'beta-title', text: '추억앨범 베타테스터' }), h('span', { class: 'chip ' + tone, text: stateText })),
-    h('div', { class: 'stats' },
-      h('p', { class: 'stat' }, h('span', { text: '뽑힘' }), h('b', { text: `${b.picked} / ${b.seats}` })),
-      h('p', { class: 'stat' }, h('span', { text: '남은 자리' }), h('b', { text: String(b.left) }))),
-    h('p', { class: 'muted small', lines: `모집 기한은 ${md(b.until)}까지예요. 뽑힌 분은 12월 31일까지 무료로 써요.` }),
-    action, tidy);
-}
-
-function betaCard(a) {
-  const [label, tone] = BETA_STATE[a.state] || [a.state, 'gray'];
-  const mine = acting?.id === a.id ? acting.kind : '';
-  const stamp = a.state === 'picked' && a.decided ? `뽑음 ${when(a.decided)}` : a.state === 'passed' && a.decided ? `넘김 ${when(a.decided)}` : `신청 ${when(a.created)}`;
-  let foot = null;
-  // 모집 기한(12/31)이 지나면 서버가 뽑기를 받지 않는다 → [뽑기]를 숨기고 [넘기기]만
-  const late = S.beta && Date.now() > S.beta.until;
-  const passBtn = h('button', { class: 'btn' + (late ? ' wide' : ''), type: 'button', disabled: !!acting, text: mine === 'pass' ? '넘기는 중…' : '넘기기', onclick: () => passBeta(a) });
-  if (a.state === 'wait' && late) foot = [h('p', { class: 'muted small', text: '모집 기한이 지나 뽑을 수 없어요.' }), passBtn];
-  else if (a.state === 'wait') foot = h('div', { class: 'card-btns' },
-    passBtn,
-    h('button', { class: 'btn primary', type: 'button', disabled: !!acting, text: mine === 'pick' ? '뽑는 중…' : '뽑기', onclick: () => pickBeta(a) }));
-  else if (a.state === 'passed') foot = h('button', { class: 'btn wide', type: 'button', disabled: !!acting, text: mine === 'wait' ? '되돌리는 중…' : '다시 기다림', onclick: () => unpassBeta(a) });
-  else if (a.state === 'picked' && a.album && a.label) foot = h('a', { class: 'plan new-album made', href: `https://${a.host || albumHost(a.label)}/`, target: '_blank', rel: 'noopener' }, `앨범 만들었어요 · ${albumHost(a.label)}`);
-  // 주소를 아직 안 정한 뽑힌 분(앨범은 그분이 주소를 정하면 생김) · 드물게 다른 길로 이미 앨범이 생긴 분
-  else if (a.state === 'picked') foot = h('p', { class: 'plan need-addr', text: a.needAddress === false ? '이미 다른 추억앨범이 있는 분이에요' : '주소를 정하길 기다려요' });
-  return h('article', { class: 'card beta-card ' + a.state },
-    h('div', { class: 'card-top' }, h('span', { class: 'chip ' + tone, text: label }), h('span', { class: 'muted small', text: stamp })),
-    h('div', null,
-      h('p', { class: 'who', text: a.spoonNick }),
-      h('p', { class: 'muted small', text: `계정 닉네임 ${a.nick || '(없음)'}` })),
-    a.label ? h('p', { class: 'addr' }, h('b', { text: albumHost(a.label) }), a.name ? ` · ${a.name}` : '') : null,   // 주소 줄은 주소가 있을 때만
-    a.msg ? h('p', { class: 'msg', text: a.msg }) : null,
-    shotsRow(a),
-    foot);
-}
-
-// 첨부 사진 줄(72px 작은 칸) — 누르면 앱 안에서 크게
-function shotsRow(a) {
-  const list = a.photos || [];
-  if (!list.length) return a.state === 'picked' ? null : h('p', { class: 'muted small', text: '첨부 사진이 없어요(정리했거나 불러오지 못했어요).' });
-  return h('div', { class: 'shots-wrap' },
-    h('p', { class: 'muted small', text: `박제 사진·편지 ${list.length}장${list.length > 4 ? ' · 옆으로 넘겨 보세요' : ''}` }),
-    h('div', { class: 'shots', 'data-id': a.id },
-      list.map((u, i) => h('button', { class: 'shot', type: 'button', 'aria-label': `${a.spoonNick} 님 첨부 사진 ${i + 1}, 크게 보기`, onclick: () => viewShots(list, i, a.spoonNick) },
-        h('img', { loading: 'lazy', decoding: 'async', draggable: 'false', alt: '', src: u, onerror: (e) => e.target.parentNode?.classList.add('broken') })))));
-}
-
-// 취소한 신청은 한 줄만(사진은 취소할 때 지워졌어요)
-function betaRow(a) {
-  return h('article', { class: 'card slim' },
-    h('div', { class: 'card-top' }, h('span', { class: 'chip gray', text: '취소' }), h('span', { class: 'muted small', text: a.decided ? when(a.decided) : '' })),
-    h('b', { class: 'slim-title', text: a.spoonNick }),
-    meta('muted small', [a.label ? albumHost(a.label) : '', `신청 ${when(a.created)}`]));
-}
-
-// 사진 크게 보기(앱 안 겹쳐 보기): 바깥·✕·Esc 로 닫기 · ‹ › 또는 옆으로 밀어 다음 사진
-function viewShots(list, start, who) {
-  let i = start, x0 = null, swiped = false;
-  const img = h('img', { class: 'viewer-img', draggable: 'false', alt: '' });
-  const count = h('p', { class: 'viewer-count', 'aria-live': 'polite' });
-  const prev = h('button', { class: 'viewer-nav prev', type: 'button', 'aria-label': '앞 사진', text: '‹', onclick: () => go(-1) });
-  const next = h('button', { class: 'viewer-nav next', type: 'button', 'aria-label': '다음 사진', text: '›', onclick: () => go(1) });
-  const stage = h('div', { class: 'viewer-stage' }, img);
-  const many = list.length > 1;
-  const dlg = h('dialog', { class: 'viewer', 'aria-label': `${who} 님 첨부 사진 크게 보기` },
-    h('button', { class: 'viewer-close', type: 'button', 'aria-label': '닫기', text: '✕', onclick: () => dlg.close() }),
-    stage, many ? h('div', { class: 'viewer-bar' }, prev, count, next) : null);
-  function show() {
-    img.src = list[i];
-    img.alt = `${who} 님 첨부 사진 ${i + 1}`;
-    count.textContent = `${i + 1} / ${list.length}`;
-    prev.disabled = i === 0; next.disabled = i === list.length - 1;
-  }
-  function go(d) { const n = i + d; if (n >= 0 && n < list.length) { i = n; show(); } }
-  dlg.addEventListener('click', (e) => { if (swiped) { swiped = false; return; } if (e.target === dlg || e.target === stage || e.target.classList.contains('viewer-bar')) dlg.close(); });
-  dlg.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft') go(-1); else if (e.key === 'ArrowRight') go(1); });
-  stage.addEventListener('pointerdown', (e) => { x0 = e.clientX; swiped = false; });
-  stage.addEventListener('pointerup', (e) => { if (x0 != null && many && Math.abs(e.clientX - x0) > 50) { swiped = true; go(e.clientX < x0 ? 1 : -1); } x0 = null; });
-  dlg.addEventListener('close', () => dlg.remove());
-  show();
-  document.body.append(dlg);
-  dlg.showModal();
-}
-
-// 처리 하나(두 번 누르기 막기) → 끝나면 목록 다시 불러오기
-//  처리하는 사이 떠 있던 목록 요청(1분마다 새로 불러오기 등)은 처리 전 목록일 수 있어 끝나길 기다린 뒤 한 번 더 부른다(옛 목록이 다시 그려지지 않게)
-async function betaAct(id, kind, job) {
-  if (acting) return;
-  acting = { id, kind }; render();
-  try { await job(); } catch (err) { toast(err.message, true); }
-  acting = null;
-  if (betaLoading) await betaLoading;
-  await loadBeta();
-  render();
-}
-async function pickBeta(a) {
-  if (acting) return;
-  // 주소가 없는 신청(쉬운 신청)은 이용권만 바로 · 앨범은 뽑힌 분이 주소를 정할 때
-  const yes = await ask({ title: `${a.spoonNick} 님을 뽑을까요?`, ok: '뽑기', cancel: '아직',
-    lines: a.label ? [`앨범 ${albumHost(a.label)} 이 바로 만들어지고 12월 31일까지 무료예요.`, `앨범 이름: ${a.name}`]
-      : [`12월 31일까지 무료 이용권이 바로 생기고, 앨범은 ${a.spoonNick} 님이 주소를 정하면 만들어져요.`] });
-  if (!yes) return;
-  await betaAct(a.id, 'pick', async () => {
-    const j = await beta('ops-pick', { id: a.id });
-    toast(`${a.spoonNick} 님을 뽑았어요 · ${j.closed ? '자리가 다 차서 모집을 닫았어요' : `남은 자리 ${j.left}`}`);
-  });
-}
-async function passBeta(a) {
-  await betaAct(a.id, 'pass', async () => { await beta('ops-pass', { id: a.id }); toast(`${a.spoonNick} 님 신청을 넘겼어요`); });
-}
-async function unpassBeta(a) {
-  await betaAct(a.id, 'wait', async () => { await beta('ops-wait', { id: a.id }); toast('기다림으로 되돌렸어요'); });
-}
-async function setBetaOpen(open) {
-  if (acting) return;
-  const b = S.beta;
-  const yes = await ask(open
-    ? { title: '베타테스터 모집을 열까요?', ok: '모집 열기', lines: ['먼치킨.com/album 에서 신청을 받기 시작해요.', `남은 자리 ${b.left}명 · 모집 기한 ${md(b.until)}`] }
-    : { title: '베타테스터 모집을 닫을까요?', ok: '모집 닫기', lines: ['새 신청을 더 받지 않아요.', '들어온 신청은 그대로 남아서 뽑을 수 있어요.'] });
-  if (!yes) return;
-  await betaAct('head', 'open', async () => {
-    const j = await beta('ops-open', { open });
-    if (open && !j.open) toast('모집을 열지 못했어요 · 자리가 다 찼거나 기한이 지났어요', true);
-    else toast(j.open ? '모집을 열었어요' : '모집을 닫았어요');
-  });
-}
-async function purgeBeta() {
-  if (acting) return;
-  const yes = await ask({ title: '지난 신청을 정리할까요?', danger: true, ok: '정리하기', cancel: '닫기',
-    lines: ['뽑히지 않은 신청과 모든 첨부 사진을 지워요. 되돌릴 수 없어요.', '디스코드 DM 의 베타 신청 알림도 지워 주세요.'] });
-  if (!yes) return;
-  await betaAct('head', 'purge', async () => {
-    const j = await beta('ops-purge');
-    toast(typeof j.removed === 'number' ? `정리했어요 · 사진 ${j.removed}장을 지웠어요` : '정리했어요');
-  });
-}
+let acting = null;   // 지금 처리 중인 일 { id, kind } — 두 번 누르기 막기
 
 function settingsView() {
   const wrap = h('section', { class: 'settings' });
@@ -899,42 +692,18 @@ async function load(manual = false) {
   if (!S.session) return render();
   if (loading) return loading;
   loading = (async () => {
-    // 베타 신청은 베타 탭을 볼 때(와 처음 한 번 — 탭 글의 기다림 수) 함께 불러온다
-    const withBeta = S.tab === 'beta' || !S.beta;
-    const [ok, betaOk] = await Promise.all([
+    const [ok] = await Promise.all([
       (async () => {
         try { S.data = await bill('ops-orders'); setBadge(); return true; }
         catch (err) { if (err.status !== 401) toast(err.message, true); return false; }
       })(),
-      withBeta ? loadBeta() : true,
       S.tab === 'mem' ? loadMembers() : true,
       S.tab === 'msgs' ? loadMsgs() : true]);
-    if (manual && ok && betaOk) toast('새로 불러왔어요');
+    if (manual && ok) toast('새로 불러왔어요');
     loading = null;
     render();
   })();
   return loading;
-}
-// 베타 신청 목록(ops-list). 베타 탭이 아닐 때 실패하면 조용히(탭 글 숫자만 안 나옴)
-let betaLoading = null;
-function loadBeta() {
-  if (!S.session) return Promise.resolve(false);
-  if (betaLoading) return betaLoading;
-  betaLoading = (async () => {
-    try {
-      const j = await beta('ops-list');
-      for (const a of j.apps || []) a.photos = (a.photos || []).map(steadyUrl);
-      const old = Date.now() - 60 * 60000;
-      for (const [k, v] of shotUrls) if (v.at < old) shotUrls.delete(k);
-      S.beta = j; S.betaErr = '';
-      return true;
-    } catch (err) {
-      S.betaErr = err.message;
-      if (S.tab === 'beta' && err.status !== 401) toast(err.message, true);
-      return false;
-    } finally { betaLoading = null; }
-  })();
-  return betaLoading;
 }
 function setBadge() {
   const n = (S.data?.waiting || []).filter((o) => o.sent).length;
@@ -945,7 +714,7 @@ async function loadDevices() {
   if (S.tab === 'set') render();
 }
 function signOut() {
-  S.session = null; S.me = null; S.data = null; S.devices = null; S.beta = null; S.betaErr = ''; S.members = null; S.membersErr = ''; S.msgs = null; S.msgsErr = ''; S.drafts = {};
+  S.session = null; S.me = null; S.data = null; S.devices = null; S.members = null; S.membersErr = ''; S.msgs = null; S.msgsErr = ''; S.drafts = {};
   ls.set('ops_session', null);
   render();
 }

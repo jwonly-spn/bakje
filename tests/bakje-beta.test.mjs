@@ -1144,18 +1144,15 @@ test('v2 모집 끝 정리 뒤에도: 주소를 아직 안 정한 뽑힌 분은 
   assert.equal(s.T.bj_albums.length, 1);
 });
 
-test('v2 운영자 앱·방침 글: 주소를 정하길 기다려요 · 뽑기 묻는 글 · 주소 줄은 있을 때만 · ops.js·ops.css 판 번호(v=8·v=6 이상 — 그 뒤 판이 올라감)', () => {
+test('운영자 앱 베타 탭은 없앰(2026-12-09 — 추억앨범 12월 무료) · 방침 글 · ops.js 판 번호(v=15 이상)', () => {
   const ops = fs.readFileSync(path.join(ROOT, 'docs', 'ops', 'ops.js'), 'utf8');
   const html = fs.readFileSync(path.join(ROOT, 'docs', 'ops', 'index.html'), 'utf8');
-  const css = fs.readFileSync(path.join(ROOT, 'docs', 'ops', 'ops.css'), 'utf8');
   const privacy = fs.readFileSync(path.join(ROOT, 'docs', 'privacy.html'), 'utf8');
-  assert.ok(ops.includes("'주소를 정하길 기다려요'"));
-  assert.ok(ops.includes('12월 31일까지 무료 이용권이 바로 생기고, 앨범은 ${a.spoonNick} 님이 주소를 정하면 만들어져요.'));
-  assert.ok(ops.includes("a.label ? h('p', { class: 'addr' }"), '신청 카드 주소 줄은 주소가 있을 때만');
-  assert.ok(ops.includes("a.state === 'picked' && a.album && a.label"), '앨범이 있을 때만 "앨범 만들었어요"');
-  assert.match(css, /\.plan\.need-addr \{/);
+  assert.ok(!ops.includes("'주소를 정하길 기다려요'"), '베타 신청 카드 없음');
+  assert.ok(!ops.includes("fn: 'bakje-beta'") && !ops.includes('bakje-beta'), '운영자 앱이 bakje-beta 를 부르지 않음');
+  assert.match(ops, /const TABS = \{ wait: '확인할 것', done: '처리한 것', mem: '회원', msgs: '보낸 메시지', set: '설정' \};/);
   assert.ok(Number(html.match(/href="ops\.css\?v=(\d+)"/)?.[1]) >= 6, 'ops.css 판 번호');
-  assert.ok(Number(html.match(/src="ops\.js\?v=(\d+)"/)?.[1]) >= 8, 'ops.js 판 번호');
+  assert.ok(Number(html.match(/src="ops\.js\?v=(\d+)"/)?.[1]) >= 15, 'ops.js 판 번호');
   assert.ok(privacy.includes('<th scope="row">베타테스터를 신청할 때</th><td>스푼 닉네임, (뽑힌 뒤) 주소 이름·앨범 이름, 하고 싶은 말(선택),'));
   assert.ok(!privacy.includes('원하는 주소 이름·앨범 이름'));
 });
