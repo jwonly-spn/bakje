@@ -24,6 +24,7 @@ const SLOW = '잠깐 쉬었다가 보내 주세요.', FULL = '편지함이 가�
 const NOT_SENT = '보내지 못했어요. 다시 보내 주세요.', EMPTY = '사진이나 글을 넣어 주세요.';
 const NAME_LONG = '이름은 20자까지예요.', TEXT_LONG = '글은 300자까지예요.';
 const OWNER_ONLY = '이 앨범의 주인만 볼 수 있어요.', GONE = '이미 지워진 편지예요.';
+const OFF_AIR = '지금은 DJ가 방송 중이 아니라 편지를 받지 않아요. 방송할 때 보내 주세요.';
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const TOK = { dj: 'D'.repeat(43), star: 'S'.repeat(43), cloud: 'C'.repeat(43), other: 'O'.repeat(43) };
 const VID = 'guestdevice-abcdef123456';
@@ -52,7 +53,7 @@ function fakeDb(seed = {}) {
   };
   for (const [k, rows] of Object.entries(seed)) T[k] = structuredClone(rows);
   const tbl = (n) => (T[n] ||= []);
-  const state = { bytes: 0, hits: new Map(), now: NOW, rpcCalls: [] };
+  const state = { bytes: 0, hits: new Map(), now: NOW, rpcCalls: [], live: true, liveArgs: [], due: [] };
   function from(name) {
     const st = { op: 'select', f: [], order: null, limit: null, single: false, vals: null };
     const keep = (r) => st.f.every((fn) => fn(r));
@@ -119,6 +120,8 @@ function fakeDb(seed = {}) {
         return { data: list.length <= args.p_max, error: null };
       }
       if (fn === 'bj_storage_bytes') return { data: state.bytes, error: null };
+      if (fn === 'bj_album_live') { state.liveArgs.push(args.p_album); return { data: state.live, error: null }; }
+      if (fn === 'bj_letters_due') return { data: state.due.slice(), error: null };
       return { data: null, error: { message: 'rpc 없음 ' + fn } };
     },
   };
@@ -144,7 +147,41 @@ test('health 는 v 를 알려 준다', async () => {
   const f = setup();
   const r = await f.call('health', null, { method: 'GET' });
   assert.equal(r.status, 200);
-  assert.deepEqual(r.body, { ok: true, v: 1 });
+  assert.deepEqual(r.body, { ok: true, v: 2 });
+});
+
+test('방송 중이 아니면 편지를 받지 않는다(12/9 사용자 "방송 중일 때만 받는거") · 방송 중이면 받는다', async () => {
+  const f = setup();
+  f.state.live = false;
+  let r = await f.call('start', { album: 'mnchi', kind: 'nick', text: '안녕하세요', photo: true, w: 900, h: 1200 }, { session: 'star' });
+  assert.equal(r.status, 409); assert.equal(r.body.ok, false); assert.equal(r.body.error, OFF_AIR);
+  assert.equal(f.tbl('bj_letters').length, 0); assert.equal(f.uploads.length, 0);
+  assert.deepEqual(f.state.liveArgs, ['mnchi'], '그 앨범의 방송 여부를 묻는다');
+  f.state.live = true;
+  r = await f.call('start', { album: 'mnchi', kind: 'nick', text: '안녕하세요' }, { session: 'star' });
+  assert.equal(r.body.ok, true);
+  // 사진을 올리는 사이 방송이 끝나도 finish 는 된다(이미 받은 편지)
+  r = await f.call('start', { album: 'mnchi', kind: 'nick', text: '사진', photo: true, w: 900, h: 1200 }, { session: 'cloud' });
+  f.state.live = false;
+  f.put(`mnchi/${r.body.id}.jpg`, 300000);
+  assert.equal((await f.call('finish', { album: 'mnchi', id: r.body.id })).body.ok, true);
+});
+
+test('live: 송출이 알리는 "방송 중" — 앨범 주인만 · letters-live 에 때를 적고 설정은 건드리지 않는다', async () => {
+  const f = setup({ bj_meta: [{ album: 'mnchi', key: 'letters', value: { off: false, mode: 'anyone', at: 1 } }] });
+  let r = await f.call('live', { album: 'mnchi' }, { session: 'star' });
+  assert.equal(r.status, 403); assert.equal(r.body.error, OWNER_ONLY);
+  r = await f.call('live', { album: 'mnchi' });
+  assert.equal(r.status, 401);
+  r = await f.call('live', { album: 'mnchi' }, { session: 'dj' });
+  assert.equal(r.body.ok, true);
+  const meta = f.tbl('bj_meta');
+  assert.deepEqual(meta.find((m) => m.key === 'letters-live').value, { liveAt: NOW });
+  assert.deepEqual(meta.find((m) => m.key === 'letters').value, { off: false, mode: 'anyone', at: 1 });
+  f.state.now = NOW + 5 * MIN;
+  await f.call('live', { album: 'mnchi' }, { session: 'dj' });
+  assert.equal(f.tbl('bj_meta').filter((m) => m.key === 'letters-live').length, 1);
+  assert.equal(f.tbl('bj_meta').find((m) => m.key === 'letters-live').value.liveAt, NOW + 5 * MIN);
 });
 
 test('앨범이 보기만이거나 편지함을 껐으면 닫혀 있다', async () => {
@@ -257,13 +294,14 @@ test('저장 공간 800MB 넘으면 사진만 거절 + 운영자 알림 하루 �
   const alerts = f.tbl('jl_watch_alerts');
   assert.equal(alerts.length, 1);
   assert.equal(alerts[0].key, 'letters-storage'); assert.equal(alerts[0].level, 'warn');
+  assert.match(alerts[0].body, /방송이 끝나면/); assert.doesNotMatch(alerts[0].body, /7일/);
   assert.ok(alerts[0].title.length > 0 && alerts[0].body.length <= 1500);
   r = await f.call('start', { album: 'mnchi', kind: 'anon', text: '글만은 돼요' }, { session: 'star' });
   assert.equal(r.body.ok, true);
   assert.equal(f.uploads.length, 0);
 });
 
-test('사진 편지: start → 올리기 주소(state up) → 파일 없이 finish 는 실패 → 올린 뒤 finish 로 new · 7일 뒤 지움', async () => {
+test('사진 편지: start → 올리기 주소(state up) → 파일 없이 finish 는 실패 → 올린 뒤 finish 로 new · 안전망은 하루', async () => {
   const f = setup();
   const r = await f.call('start', { album: 'mnchi', kind: 'nick', text: '하늘 사진이에요', photo: true, w: 900, h: 1200, paper: 'sky' }, { session: 'star' });
   assert.equal(r.body.ok, true);
@@ -286,7 +324,7 @@ test('사진 편지: start → 올리기 주소(state up) → 파일 없이 fini
   row = letterOf(f, id);
   assert.equal(row.state, 'new');
   assert.equal(row.created, NOW);
-  assert.equal(row.expires, NOW + 604800000);
+  assert.equal(row.expires, NOW + DAY, '방송 중 표시가 끊기지 않아도 하루 뒤에는 지운다(안전망)');
   assert.equal((await f.call('finish', { album: 'mnchi', id })).body.ok, true, '두 번 불러도 괜찮다');
 });
 
@@ -408,13 +446,13 @@ test('settings: 끄면 닫힘 · 누구나로 바꾸면 손님도 · 값을 돌�
   assert.deepEqual(r.body.settings, { on: true, mode: 'anyone' }, '모르는 값은 그대로');
 });
 
-test('sweep: 열쇠가 틀리면 403 · 7일 지난 편지와 1시간 넘게 올리다 만 편지만 지움(사진 파일까지)', async () => {
+test('sweep: 열쇠가 틀리면 403 · 하루 지난 편지와 1시간 넘게 올리다 만 편지만 지움(사진 파일까지)', async () => {
   const f = setup({
     bj_letters: [
       L('expired00000', { created: NOW - 8 * DAY, expires: NOW - DAY, photo: 'mnchi/expired00000.jpg' }),
       L('stuckup00000', { state: 'up', created: NOW - 2 * HOUR, photo: 'mnchi/stuckup00000.jpg' }),
       L('freshup00000', { state: 'up', created: NOW - 10 * MIN, photo: 'mnchi/freshup00000.jpg' }),
-      L('sixdays00000', { created: NOW - 6 * DAY, expires: NOW + DAY }),
+      L('sixdays00000', { created: NOW - 6 * HOUR, expires: NOW + DAY }),
     ],
   });
   for (const id of ['expired00000', 'stuckup00000', 'freshup00000']) f.put(`mnchi/${id}.jpg`);
@@ -427,6 +465,23 @@ test('sweep: 열쇠가 틀리면 403 · 7일 지난 편지와 1시간 넘게 올
   assert.equal(r.body.ok, true); assert.equal(r.body.removed, 2);
   assert.deepEqual(f.tbl('bj_letters').map((x) => x.id).sort(), ['freshup00000', 'sixdays00000']);
   assert.deepEqual(f.removed.sort(), ['bakje-letters/mnchi/expired00000.jpg', 'bakje-letters/mnchi/stuckup00000.jpg']);
+});
+
+test('sweep: 방송이 끝난 앨범(bj_letters_due)의 편지는 모두 지운다(사진까지) · 방송 중인 앨범은 그대로', async () => {
+  const f = setup({
+    bj_albums: [{ id: 'mnchi', name: '먼치', state: 'active', paid_until: null }, { id: 'byeol', name: '별빛', state: 'active', paid_until: null }],
+    bj_letters: [
+      L('endedphoto01', { created: NOW - 30 * MIN, expires: NOW + DAY, photo: 'mnchi/endedphoto01.jpg' }),
+      L('endedtext002', { created: NOW - 20 * MIN, expires: NOW + DAY, state: 'used' }),
+      L('onairletter1', { album: 'byeol', created: NOW - 20 * MIN, expires: NOW + DAY, photo: 'byeol/onairletter1.jpg' }),
+    ],
+  });
+  f.put('mnchi/endedphoto01.jpg'); f.put('byeol/onairletter1.jpg');
+  f.state.due = ['mnchi'];
+  const r = await f.call('sweep', {}, { headers: { 'x-sweep-key': 'sweep-key-test-0123456789abcdef' } });
+  assert.equal(r.body.removed, 2);
+  assert.deepEqual(f.tbl('bj_letters').map((x) => x.id), ['onairletter1']);
+  assert.deepEqual(f.removed, ['bakje-letters/mnchi/endedphoto01.jpg']);
 });
 
 test('sweep: 많아도 100개씩 나눠 지운다', async () => {

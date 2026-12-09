@@ -1103,6 +1103,8 @@ h1, h2, h3, .plan-order-title, .sheet-head h2, .empty-title { text-wrap: balance
 /* 편지함 — 청취자가 DJ 에게 편지(2026-12-09) */
 .pf-letter:empty { display: none; }
 .letter-send .ic { width: 18px; height: 18px; }
+.letter-off { display: flex; align-items: center; gap: 6px; margin: 0; }
+.letter-off .ic { width: 16px; height: 16px; flex: none; }
 .letter-composer .lt-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 8px; }
 .letter-composer .lt-head label { margin-top: 0; }
 .letter-composer textarea { resize: vertical; min-height: 132px; }

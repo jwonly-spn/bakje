@@ -2569,22 +2569,24 @@ async function startMembers(pageReady) {
 
 
 // ---------- 편지함 — 청취자가 DJ 에게 편지(2026-12-09) ----------
-// 사진 1장 + 글 300자 + 이름(먼치킨 닉네임·익명·직접 쓰기). DJ는 송출·이 앨범에서 읽고 방송 배경으로 쓴다(받은 뒤 7일 지움).
+// 사진 1장 + 글 300자 + 이름(먼치킨 닉네임·익명·직접 쓰기). DJ는 송출·이 앨범에서 읽고 방송 배경으로 쓴다.
+// DJ 가 방송 중일 때만 받고, 방송이 끝나면 서버가 지운다(12/9 사용자 "방송 중일 때만 받는거고 방송 종료되면 사라지는걸로").
 // 열렸는지는 함수가 아니라 rpc bj_letters_box(머리말 없는 GET — 함수 호출 수를 안 씀). 보내기 = 함수 bakje-letter start → (사진이면 비공개 칸 PUT) → finish.
 // 서버 약속: supabase/functions/bakje-letter/index.ts · 설계 기획\추억앨범편지함-20261209\설계.md
 const LETTER_TEXT_MAX = 300, LETTER_NAME_MAX = 20;
-const LETTER_SENT = '방송 중에 DJ가 배경으로 띄울 수도 있어요. 보낸 편지는 7일 뒤 저절로 지워져요.';
+const LETTER_SENT = '방송 중에 DJ가 배경으로 띄울 수도 있어요. 보낸 편지는 방송이 끝나면 저절로 지워져요.';
 const LETTER_BAD_PHOTO = '이 사진은 열 수 없어요. 다른 사진을 골라 주세요.';
 const LETTER_NOT_SENT = '보내지 못했어요. 다시 보내 주세요.';
 const LETTER_CLOSED = '지금은 편지함이 닫혀 있어요.';
+const LETTER_OFF_AIR = '편지는 DJ가 방송할 때만 받아요.';
 const chars = (v) => [...String(v || '')].length;
 async function letterBoxInfo() {
   try {
     const r = await fetch(`${SB}/rest/v1/rpc/bj_letters_box?` + new URLSearchParams({ p_album: ALBUM, apikey: KEY }), { cache: 'no-store' });
     const j = r.ok ? await r.json() : null;
-    if (j && typeof j === 'object') return { open: j.open === true, mode: j.mode === 'anyone' ? 'anyone' : 'member', n: Number(j.n) || 0, last: Number(j.last) || 0 };
+    if (j && typeof j === 'object') return { open: j.open === true, mode: j.mode === 'anyone' ? 'anyone' : 'member', n: Number(j.n) || 0, last: Number(j.last) || 0, live: j.live === true };
   } catch { /* 닫힌 것으로 */ }
-  return { open: false, mode: 'member', n: 0, last: 0 };
+  return { open: false, mode: 'member', n: 0, last: 0, live: false };
 }
 function letterSlot() {
   if (!S.letterEl) S.letterEl = h('div', { class: 'pf-letter', id: 'letter-slot' });
@@ -2593,10 +2595,11 @@ function letterSlot() {
 }
 function paintLetterSlot() {
   if (!S.letterEl) return;
-  // 주인(DJ)에게는 받은 편지 단추(편지함을 닫아 둬도), 청취자에게는 편지함이 열렸을 때 편지 보내기
+  // 주인(DJ)에게는 받은 편지 단추(편지함을 닫아 둬도), 청취자에게는 편지함이 열렸고 DJ 가 방송 중일 때 편지 보내기 · 방송 중이 아니면 안내 한 줄
   const n = S.letterInfo?.n || 0;
   if (S.owner && S.letterInfo) S.letterEl.replaceChildren(h('button', { class: 'letter-send btn soft', type: 'button', onclick: () => openLetterBox() }, icon('letter'), h('span', { text: n ? `받은 편지 ${num(n)}통` : '받은 편지' })));
-  else S.letterEl.replaceChildren(...(S.letterInfo?.open ? [h('button', { class: 'letter-send btn soft', type: 'button', onclick: () => openLetterComposer() }, icon('letter'), h('span', { text: '편지 보내기' }))] : []));
+  else if (S.letterInfo?.open && S.letterInfo?.live) S.letterEl.replaceChildren(h('button', { class: 'letter-send btn soft', type: 'button', onclick: () => openLetterComposer() }, icon('letter'), h('span', { text: '편지 보내기' })));
+  else S.letterEl.replaceChildren(...(S.letterInfo?.open ? [h('p', { class: 'letter-off muted small' }, icon('letter'), h('span', { text: LETTER_OFF_AIR }))] : []));
 }
 function letterSay(el, message, bad = false) { el.replaceChildren(h('span', { lines: message })); el.classList.toggle('bad', !!bad); }
 // 로그인 창에서 돌아오면(카카오도 같은 탭) 쓰던 편지 창을 다시 — 30분 안에만
@@ -2620,6 +2623,7 @@ async function openLetterComposer() {
   const info = await letterBoxInfo();
   S.letterInfo = info; paintLetterSlot();
   if (!info.open) { toast(LETTER_CLOSED, true); return; }
+  if (!info.live) { toast(LETTER_OFF_AIR, true); return; }
   if (info.mode === 'member' && !S.me) {
     if (!S.members) { toast('지금은 로그인할 수 없어요. 조금 뒤에 다시 해 주세요.', true); return; }
     ss.set('bj_letter_next', String(Date.now()));
@@ -2743,7 +2747,17 @@ async function letterCall(route, body = {}) {
   catch (e) { if (e.status === 401) dropSession(); throw e; }
 }
 const letterWho = (l) => (l.kind === 'anon' || !l.name ? '익명' : l.name);
-const letterLeft = (l) => Math.max(1, Math.ceil((Number(l.expires) - Date.now()) / 86400000));
+// 같은 편지 사진은 처음 받은 주소를 50분 동안 다시 쓴다(주소가 같아야 브라우저가 받아 둔 사진을 씀 — 서버 내려받기 몫 아끼기 · 주소는 1시간짜리)
+const letterUrls = new Map();
+function keepLetterUrls(letters) {
+  const now = Date.now();
+  for (const l of letters || []) {
+    if (!l.photo?.url) continue;
+    const kept = letterUrls.get(l.id);
+    if (kept && now - kept.at < 3000000) l.photo.url = kept.url;
+    else letterUrls.set(l.id, { url: l.photo.url, at: now });
+  }
+}
 function letterWhoEl(l) {
   return h('span', { class: 'lt-who' }, h('b', { text: letterWho(l) }),
     l.kind === 'nick' ? h('span', { class: 'lt-nick', title: '먼치킨 닉네임', 'aria-label': '먼치킨 닉네임' }, icon('check')) : null,
@@ -2765,7 +2779,7 @@ async function saveLetterImages(l) {
   let photo = null;
   if (l.photo?.url) {
     let res;
-    try { res = await fetch(l.photo.url, { cache: 'no-store' }); } catch { throw Error('인터넷 연결을 확인해 주세요.'); }
+    try { res = await fetch(l.photo.url); } catch { throw Error('인터넷 연결을 확인해 주세요.'); }
     if (!res.ok) throw Error('사진을 불러오지 못했어요. 편지함을 다시 열어 주세요.');
     photo = await createImageBitmap(await res.blob());
   }
@@ -2800,7 +2814,7 @@ function openLetterBox() {
   const gone = () => { toast(LETTER_GONE, true); load(); };
   async function load() {
     try {
-      data = await letterCall('list');
+      data = await letterCall('list'); keepLetterUrls(data.letters);
       S.letterInfo = { ...(S.letterInfo || {}), open: data.settings?.on !== false && (S.letterInfo?.open ?? true), n: data.letters.filter((x) => x.state === 'new').length };
       paintLetterIcon();
       showList();
@@ -2813,7 +2827,7 @@ function openLetterBox() {
       h('span', { class: 'lt-main' },
         h('span', { class: 'lt-top' }, letterWhoEl(l), l.state === 'new' ? h('span', { class: 'tag new', text: '새 편지' }) : l.state === 'used' ? h('span', { class: 'tag', text: '사용함' }) : null),
         h('span', { class: 'lt-text', text: l.text ? [...l.text.replace(/\s+/g, ' ')].slice(0, 40).join('') + ([...l.text].length > 40 ? '…' : '') : (l.photo ? '(사진만 보냈어요)' : '') }),
-        h('span', { class: 'muted small', text: `${LetterDraw.when(l.at)} · ${letterLeft(l)}일 뒤 지워져요` }))));
+        h('span', { class: 'muted small', text: LetterDraw.when(l.at) }))));
   }
   function showList() {
     title.textContent = '편지함'; back.hidden = true;
@@ -2823,7 +2837,7 @@ function openLetterBox() {
       data?.settings && !data.settings.on ? h('p', { class: 'notice', lines: '지금은 편지함을 닫아 두었어요. 설정에서 다시 열 수 있어요.' }) : null,
       rows.length ? h('ul', { class: 'lt-list' }, rows.map(row))
         : h('p', { class: 'muted lt-empty', lines: '아직 받은 편지가 없어요. 설정 › 편지함에서 편지함 주소를 복사해 청취자에게 알려 주세요.' }),
-      h('p', { class: 'muted small', lines: '편지는 받은 뒤 7일이 지나면 저절로 지워져요. 사진 저장으로 남겨 둘 수 있어요.' })].filter(Boolean));
+      h('p', { class: 'muted small', lines: '편지는 방송이 끝나면 저절로 지워져요. 사진 저장으로 남겨 둘 수 있어요.' })].filter(Boolean));
     box.scrollTop = 0;
   }
   function showLetter(l) {
@@ -2856,7 +2870,7 @@ function openLetterBox() {
       h('div', { class: 'lt-paper paper-' + l.paper },
         h('p', { class: 'lt-meta' }, letterWhoEl(l), h('span', { class: 'muted small', text: LetterDraw.when(l.at) })),
         l.text ? h('p', { class: 'lt-body', text: l.text }) : null),
-      h('p', { class: 'muted small', text: `${letterLeft(l)}일 뒤 지워져요` }),
+      h('p', { class: 'muted small', text: '방송이 끝나면 지워져요' }),
       h('div', { class: 'row lt-actions' }, save, block, del),
       status));
     box.scrollTop = 0;
@@ -3163,6 +3177,6 @@ function noAlbum(message) {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
     if (Date.now() - (S.feed?.snapAt || 0) > 30000) refresh();
-    if (S.owner && S.letterInfo) refreshLetterInfo();
+    if (S.letterInfo) refreshLetterInfo();
   });
 })();

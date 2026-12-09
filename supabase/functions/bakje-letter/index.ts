@@ -1,5 +1,7 @@
-// 추억앨범 편지함 — Supabase Edge Function "bakje-letter" (verify_jwt false, v1 2026-12-09)
-// 청취자가 DJ 추억앨범에 편지(사진 1장 + 글 300자)를 보내고, DJ 는 송출·추억앨범 사이트에서 읽고 방송 배경으로 쓴다(받은 뒤 7일 지움).
+// 추억앨범 편지함 — Supabase Edge Function "bakje-letter" (verify_jwt false, v2 2026-12-09)
+// 청취자가 DJ 추억앨범에 편지(사진 1장 + 글 300자)를 보내고, DJ 는 송출·추억앨범 사이트에서 읽고 방송 배경으로 쓴다.
+// v2(12/9 사용자 "방송 중일 때만 받는거고 방송 종료되면 사라지는걸로 하자"): DJ 가 방송 중일 때만 받고(rpc bj_album_live), 방송이 끝나면
+//  예약 작업이 그 앨범 편지를 모두 지운다(rpc bj_letters_due — 방송 중 표시가 10분 동안 없을 때). 안전망: 받은 뒤 하루.
 // 설계: 기획\추억앨범편지함-20261209\설계.md · 계획: 같은 폴더 계획.md · 표: 마이그레이션 20261209_bakje_letters(→ 이 함수 → 20261209_bakje_letters_cron).
 // 길(모두 POST, 몸통 JSON · 답 {ok:true,…} 또는 {ok:false,error}):
 //  GET  health                         → {ok, v}
@@ -8,7 +10,9 @@
 //          → 사진 있으면 {ok, id, upload:{path, url, token}}(state up — 화면이 서명 올리기 주소로 PUT 한 뒤 finish) · 없으면 {ok, id, done:true}(state new)
 //   finish {album, id}                → 칸에 사진이 실제로 있는지(jpeg · 6MB 이하) 다시 보고 state new
 //  DJ 편지함(x-bj-session + 그 앨범 주인) — list · mark · remove · block · unblock-all · settings
-//  sweep(예약 bj-letters-sweep 만 — 머리말 x-sweep-key = junlive_secrets bj_letters_sweep) → 7일 지난 편지·1시간 넘게 올리다 만 편지 지우기
+//   live {album} → 송출이 방송 중 5분마다 "방송 중" 을 알림(bj_meta 앨범·'letters-live' {liveAt}) — 봇 없이 송출만 켠 DJ 도 받게
+//  sweep(예약 bj-letters-sweep 만 — 머리말 x-sweep-key = junlive_secrets bj_letters_sweep, 지울 것이 있을 때만 부름)
+//   → 방송이 끝난 앨범의 편지 · 하루 지난 편지 · 1시간 넘게 올리다 만 편지 지우기(사진 파일까지)
 // 도배 안전장치(12/9 사용자 "(나) 안전장치 둬"): 같은 회원·기기 1분 3통 · 앨범마다 남은 편지 500통 · 저장소 전체 800MB 넘으면 사진만 거절(+ 운영자 알림 하루 한 번).
 // 손님 기기 표시 voter = sha256(ip_salt + ':letter:' + 화면이 만든 vid) 앞 40자(원래 값은 저장하지 않음) — 막기·1분 3통에만 쓴다.
 // 사진은 비공개 칸 bakje-letters('<앨범>/<id>.jpg')에만. DJ 는 1시간짜리 서명 보기 주소로만 본다.
@@ -48,7 +52,7 @@ const quiet = async (p: PromiseLike<unknown>) => { try { await p; } catch (e) { 
 
 const BUCKET = 'bakje-letters';
 const DAY = 86400000;
-const KEEP_MS = 7 * DAY;                 // 받은 뒤 7일 지움(12/9 사용자 "용량을 위해 일주일 뒤에 지워지는걸로")
+const KEEP_MS = DAY;                     // 안전망 — 방송이 끝나면 지우지만(sweep), 방송 중 표시가 끊기지 않아도 받은 뒤 하루면 지움
 const UP_GRACE = 3600000;                // 사진을 올리다 만 편지(state up)는 1시간 뒤 지움
 const MAX_BODY = 8192;
 const TEXT_MAX = 300, NAME_MAX = 20;
@@ -69,6 +73,7 @@ const NOT_SENT = '보내지 못했어요. 다시 보내 주세요.';
 const EMPTY = '사진이나 글을 넣어 주세요.';
 const NAME_LONG = '이름은 20자까지예요.';
 const TEXT_LONG = '글은 300자까지예요.';
+const OFF_AIR = '지금은 DJ가 방송 중이 아니라 편지를 받지 않아요. 방송할 때 보내 주세요.';
 
 let saltPromise: Promise<string> | null = null;
 const salt = () => (saltPromise ||= q(db.from('junlive_secrets').select('value').eq('key', 'ip_salt').maybeSingle())
@@ -135,7 +140,7 @@ async function storageAlert(bytes: number) {
   const mb = Math.round(bytes / 1048576);
   await quiet(q(db.from('jl_watch_alerts').insert({
     key: 'letters-storage', level: 'warn', title: '📮 추억앨범 편지함 사진을 잠깐 안 받고 있어요',
-    body: [`저장 공간 ${mb}MB (800MB 넘음)`, '글 편지는 그대로 받아요.', '편지는 받은 뒤 7일이 지나면 저절로 지워져요.', '그래도 줄지 않으면 Supabase Storage 를 살펴봐 주세요.'].join('\n').slice(0, 1500)
+    body: [`저장 공간 ${mb}MB (800MB 넘음)`, '글 편지는 그대로 받아요.', '편지는 방송이 끝나면 저절로 지워져요.', '그래도 줄지 않으면 Supabase Storage 를 살펴봐 주세요.'].join('\n').slice(0, 1500)
   })));
 }
 
@@ -144,6 +149,7 @@ async function start(req: Request, now: number) {
   const a = await albumOf(b.album);
   const cfg = await settingsOf(a.id);
   if (!cfg.on || !await writable(a, now)) throw fail(403, CLOSED);
+  if (!await q(db.rpc('bj_album_live', { p_album: a.id }))) throw fail(409, OFF_AIR);
   const me = await memberOf(req, now);
   if (cfg.mode === 'member' && !me) throw fail(401, LOGIN);
   const kind = b.kind;
@@ -249,7 +255,7 @@ async function owner(route: string, req: Request, now: number) {
   const b = await readJson(req);
   const a = await needOwner(req, now, b);
   switch (route) {
-    // 받은 편지(올리다 만 것·7일 지난 것 빼고 새것 먼저) + 설정 + 막은 수
+    // 받은 편지(올리다 만 것·안전망 하루 지난 것 빼고 새것 먼저) + 설정 + 막은 수
     case 'list': {
       const rows: any[] = await q(db.from('bj_letters').select('id,kind,name,text,paper,state,created,expires,photo,photo_w,photo_h')
         .eq('album', a.id).neq('state', 'up').gt('expires', now).order('created', { ascending: false }).limit(BOX_MAX));
@@ -292,21 +298,29 @@ async function owner(route: string, req: Request, now: number) {
       await q(db.from('bj_meta').upsert({ album: a.id, key: 'letters', value: { off: !on, mode, at: now } }, { onConflict: 'album,key' }));
       return { ok: true, settings: { on, mode } };
     }
+    // 송출이 방송 중 5분마다(설정 값과 따로 둔다 — 설정을 바꿔도 지워지지 않게)
+    case 'live': {
+      await q(db.from('bj_meta').upsert({ album: a.id, key: 'letters-live', value: { liveAt: now } }, { onConflict: 'album,key' }));
+      return { ok: true };
+    }
   }
   throw fail(404, '찾을 수 없어요.');
 }
 
-// ── 7일 지우기(예약 bj-letters-sweep 이 한 시간마다) ──
+// ── 지우기(예약 bj-letters-sweep — 5분마다 살피다 지울 것이 있을 때만 부름) ──
 async function sweep(req: Request, now: number) {
   const key = req.headers.get('x-sweep-key') || '';
   const r: any = await q(db.from('junlive_secrets').select('value').eq('key', 'bj_letters_sweep').maybeSingle());
   const want = String(r?.value || '');
   if (!want || key.length !== want.length || (await sha256hex(key)) !== (await sha256hex(want))) throw fail(403, '열쇠가 맞지 않아요.');
+  // 방송이 끝난 앨범(방송 중 표시가 10분 동안 없음 — SQL bj_letters_due)
+  const due: string[] = (await q(db.rpc('bj_letters_due')) || []).filter((x: unknown) => typeof x === 'string' && ALBUM_RE.test(x));
   let removed = 0;
   for (let round = 0; round < 50; round++) {
+    const ended: any[] = due.length ? await q(db.from('bj_letters').select('id,photo').in('album', due).limit(500)) : [];
     const old: any[] = await q(db.from('bj_letters').select('id,photo').lt('expires', now).limit(500));
     const stuck: any[] = await q(db.from('bj_letters').select('id,photo').eq('state', 'up').lt('created', now - UP_GRACE).limit(500));
-    const rows = [...new Map([...old, ...stuck].map((x) => [x.id, x])).values()];
+    const rows = [...new Map([...ended, ...old, ...stuck].map((x) => [x.id, x])).values()];
     if (!rows.length) break;
     await removePhotos(rows.map((x) => x.photo).filter(Boolean));
     for (let i = 0; i < rows.length; i += 100) await q(db.from('bj_letters').delete().in('id', rows.slice(i, i + 100).map((x) => x.id)));
@@ -322,13 +336,13 @@ function makeHandler(deps: { db: any; clock?: () => number }) {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const route = new URL(req.url).pathname.replace(/^.*?\/bakje-letter\/?/, '').replace(/\/+$/, '');
     try {
-      if (req.method === 'GET' && route === 'health') return json(200, { ok: true, v: 1 });
+      if (req.method === 'GET' && route === 'health') return json(200, { ok: true, v: 2 });
       if (req.method === 'POST') {
         const now = clock();
         if (route === 'start') return json(200, await start(req, now));
         if (route === 'finish') return json(200, await finish(req, now));
         if (route === 'sweep') return json(200, await sweep(req, now));
-        if (['list', 'mark', 'remove', 'block', 'unblock-all', 'settings'].includes(route)) return json(200, await owner(route, req, now));
+        if (['list', 'mark', 'remove', 'block', 'unblock-all', 'settings', 'live'].includes(route)) return json(200, await owner(route, req, now));
       }
       return json(404, { ok: false, error: '찾을 수 없어요.' });
     } catch (e) {
