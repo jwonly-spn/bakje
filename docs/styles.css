@@ -1119,3 +1119,40 @@ h1, h2, h3, .plan-order-title, .sheet-head h2, .empty-title { text-wrap: balance
   .pf-letter { grid-area: letter; }
   .pf-letter .letter-send { width: 100%; min-height: 36px; }
 }
+
+/* DJ 편지함(2026-12-09) */
+.lt-icon { position: relative; }
+.lt-back { position: absolute; left: 2px; top: 2px; }
+.lt-list { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; padding: 0; list-style: none; }
+.lt-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: transparent; color: var(--ink); text-align: left; }
+.lt-row:hover { background: var(--surface-2); }
+.lt-row.new { border-color: var(--blue); }
+.lt-thumb { flex: none; width: 56px; height: 72px; border-radius: 8px; object-fit: cover; display: grid; place-items: center; color: var(--paper-ink); }
+.lt-thumb .ic { width: 22px; height: 22px; opacity: .6; }
+.lt-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.lt-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lt-who { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.lt-who b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 14em; }
+.lt-nick .ic { width: 15px; height: 15px; color: var(--blue); stroke-width: 2.6; }
+.lt-text { font-size: 14px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag.new { background: var(--blue); color: #fff; }
+.lt-detail { display: flex; flex-direction: column; gap: 12px; }
+.lt-photo { width: 100%; max-height: 60vh; object-fit: contain; border-radius: 12px; background: var(--surface-2); }
+.lt-paper { padding: 18px 18px 20px; border-radius: 12px; color: var(--paper-ink); }
+.lt-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; }
+.lt-meta .muted { color: var(--paper-ink); opacity: .7; }
+.lt-body { margin: 0; white-space: pre-wrap; font-size: 15px; line-height: 1.7; overflow-wrap: anywhere; }
+.lt-actions { gap: 8px; }
+.lt-actions .btn.primary { flex: 1; }
+.lt-empty { margin: 24px 0; text-align: center; }
+.lt-blocks { justify-content: space-between; gap: 8px; margin: 10px 0 0; }
+.lt-url { gap: 8px; flex-wrap: nowrap; }
+.lt-url code { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lt-top .tag, .lt-who .tag { margin-left: 0; background: var(--surface-2); color: var(--ink-2); }
+.lt-top .tag.new { background: var(--blue); color: #fff; }
+.lt-box .notice { margin: 0 0 12px; }
+.lt-note-wrap { padding: 12px 16px 0; }
+.note-ic.lt { color: var(--blue); }
+/* 휴대폰 맨 위 줄은 자리가 모자라 편지함 아이콘을 숨긴다 — 프로필의 [받은 편지]·알림 종에서 연다 */
+@media (max-width: 480px) { .topbar .lt-icon { display: none; } }
+.lt-note-wrap .note { width: 100%; border: 1px solid var(--blue); border-radius: 12px; }

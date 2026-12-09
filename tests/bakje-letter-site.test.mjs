@@ -53,3 +53,49 @@ test('모양·주소: letter-draw.js 가 app.js 보다 먼저 · 배포가 해�
   assert.ok(fs.existsSync(path.join(ROOT, 'docs', 'letter-draw.js')));
   for (const s of ['.letter-send', '.letter-composer', '.letter-sent', '.letter-photo']) assert.ok(css.includes(s), s);
 });
+
+// ── DJ 편지함(Task 6) ──
+test('DJ: 편지함 목록·크게 보기 — 주인(DJ 계정)만 · 이름 표시 셋 · 남은 날 · 지워진 편지', () => {
+  assert.match(app, /function openLetterBox\(\)/);
+  assert.ok(app.includes("letterCall('list')"));
+  assert.ok(app.includes("'직접 쓴 이름'"));
+  assert.ok(app.includes('일 뒤 지워져요'));
+  assert.ok(app.includes("const LETTER_GONE = '이미 지워진 편지예요.';"));
+  assert.match(app, /e\.status === 404\) \{ toast\(LETTER_GONE, true\)/);
+  assert.ok(app.includes("letterCall('mark', { id: l.id, state: 'read' })"));
+  assert.ok(app.includes("'편지함이 가득 찼어요."));
+  assert.ok(app.includes('LetterDraw.when(l.at)'));
+});
+
+test('DJ: [사진 저장] — 그림을 그려 휴대폰은 공유(사진 저장), PC 는 내려받기 · 끝나면 used', () => {
+  assert.match(app, /async function saveLetterImages\(l\)/);
+  for (const s of ['LetterDraw.draw(', 'LetterDraw.toJpeg(', 'createImageBitmap(', "pen: '\"Nanum Pen Script\"'", "body: '\"Pretendard Variable\"'",
+    'navigator.canShare?.({ files })', 'navigator.share({ files })', 'download: f.name', '`편지-${l.id}-${i + 1}.jpg`', "letterCall('mark', { id: l.id, state: 'used' })"]) assert.ok(app.includes(s), s);
+});
+
+test('DJ: 알림 종 맨 위 새 편지 줄 · 맨 위 줄 편지함 아이콘(새 편지 수)', () => {
+  assert.ok(app.includes('`📮 새 편지 ${num(S.letterInfo.n)}통`'));
+  assert.match(app, /function letterIconButton\(\)/);
+  assert.ok(app.includes("icon('letter')"));
+});
+
+test('DJ: 설정 — 편지 받기 스위치 · 누가 쓸 수 있나(로그인한 사람만/누구나) · 막은 사람 모두 풀기 · 편지함 주소(?letter) 복사', () => {
+  assert.match(app, /function ownerLetterSettings\(\)/);
+  assert.ok(app.includes("S.members ? ownerLetterSettings() : null"));
+  for (const s of ["id: 'lt-on', class: 'switch', role: 'switch'", "'로그인한 사람만'", "'누구나'", '`막은 사람 ${num(n)}명`', "'모두 풀기'", "letterCall('unblock-all')",
+    "letterCall('settings', change)", "'?letter'", "'편지함 주소를 복사했어요'"]) assert.ok(app.includes(s), s);
+  for (const s of ['.lt-list', '.lt-row', '.lt-detail', '.lt-icon']) assert.ok(css.includes(s), s);
+});
+
+test('DJ: 목록·막은 사람 줄에 빈 칸(null)이 "null" 글자로 찍히지 않는다', () => {
+  const at = app.indexOf('function showList()'), list = app.slice(at, app.indexOf('function showLetter(', at));
+  assert.match(list, /box\.replaceChildren\(\.\.\.\[[\s\S]*\]\.filter\(Boolean\)\)/);
+  const bl = app.slice(app.indexOf('function paintBlocks(n)'), app.indexOf('async function save(change)'));
+  assert.match(bl, /blockLine\.replaceChildren\(\.\.\.\[[\s\S]*\]\.filter\(Boolean\)\)/);
+});
+
+test('DJ: 휴대폰 맨 위 줄엔 편지함 아이콘을 숨기고 프로필에 [받은 편지 N통] · 알림 줄은 .letter 모양과 안 겹침', () => {
+  assert.ok(app.includes('`받은 편지 ${num(n)}통`'));
+  assert.match(css, /@media \(max-width: 480px\) \{ \.topbar \.lt-icon \{ display: none; \} \}/);
+  assert.ok(!app.includes("class: 'note-ic letter'"));
+});

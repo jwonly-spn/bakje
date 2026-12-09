@@ -317,9 +317,13 @@ function openNotes() {
         ph ? h('img', { class: 'note-thumb', src: photoUrl(ph.t), alt: '', loading: 'lazy' }) : null));
     })), h('p', { class: 'muted small notes-foot', lines: '최근 60일 알림이에요. 로그인하지 않은 사람의 하트는 "손님"으로 보여요.' }));
   };
+  // 새 편지가 있으면 맨 위에 한 줄(2026-12-09)
+  const letterRow = S.letterInfo?.n > 0 ? h('div', { class: 'lt-note-wrap' }, h('button', { class: 'note new', type: 'button', onclick: () => { d.dismiss(); openLetterBox(); } },
+    h('span', { class: 'note-ic lt' }, icon('letter')),
+    h('span', { class: 'note-text' }, h('b', { text: `📮 새 편지 ${num(S.letterInfo.n)}통` }), h('span', { class: 'muted small', text: '눌러서 편지함 열기' })))) : null;
   const d = sheet(h('div', null,
     h('div', { class: 'sheet-head' }, h('h2', { text: '알림' }), h('button', { class: 'icon-btn', type: 'button', 'aria-label': '닫기', onclick: () => d.dismiss() }, icon('close'))),
-    box), { cls: 'small', label: '알림' });
+    letterRow, box), { cls: 'small', label: '알림' });
   paint();
   const mark = () => { const top = Math.max(0, ...(S.notes || []).map((n) => n.at)); if (top) ls.set(notesKey(), String(top)); paintBell(); };
   mark();
@@ -937,6 +941,7 @@ function render() {
     h('div', { class: 'topbar-in' },
       h('a', { class: 'brand', href: './', text: siteName() }),
       h('div', { class: 'row' },
+        letterIconButton(),
         bellButton(),
         S.owner ? h('button', { class: 'icon-btn', type: 'button', 'aria-label': '새 게시물', title: '새 게시물', onclick: () => openComposer() }, icon('plus-square')) : null,
         S.owner ? h('button', { class: 'icon-btn', type: 'button', 'aria-label': '설정', title: '설정', onclick: () => openSettings() }, icon('gear')) : null,
@@ -1426,6 +1431,7 @@ function openSettings() {
       h('label', { for: 'plink', text: '링크 (예: 스푼 방송 주소)' }), link,
       h('div', { class: 'row end' }, pstatus, save),
       S.members ? ownerCommentSettings(() => d.dismiss()) : null,
+      S.members ? ownerLetterSettings() : null,
       h('h3', { text: '관리 · 주인 기기' }),
       h('p', { class: 'muted small', text: '앨범에 연결한 DJ 계정과, 여기 있는 주인 기기에서 글을 올리고 고칠 수 있어요.' }),
       devList,
@@ -2587,7 +2593,10 @@ function letterSlot() {
 }
 function paintLetterSlot() {
   if (!S.letterEl) return;
-  S.letterEl.replaceChildren(...(S.letterInfo?.open ? [h('button', { class: 'letter-send btn soft', type: 'button', onclick: () => openLetterComposer() }, icon('letter'), h('span', { text: '편지 보내기' }))] : []));
+  // 주인(DJ)에게는 받은 편지 단추(편지함을 닫아 둬도), 청취자에게는 편지함이 열렸을 때 편지 보내기
+  const n = S.letterInfo?.n || 0;
+  if (S.owner && S.letterInfo) S.letterEl.replaceChildren(h('button', { class: 'letter-send btn soft', type: 'button', onclick: () => openLetterBox() }, icon('letter'), h('span', { text: n ? `받은 편지 ${num(n)}통` : '받은 편지' })));
+  else S.letterEl.replaceChildren(...(S.letterInfo?.open ? [h('button', { class: 'letter-send btn soft', type: 'button', onclick: () => openLetterComposer() }, icon('letter'), h('span', { text: '편지 보내기' }))] : []));
 }
 function letterSay(el, message, bad = false) { el.replaceChildren(h('span', { lines: message })); el.classList.toggle('bad', !!bad); }
 // 로그인 창에서 돌아오면(카카오도 같은 탭) 쓰던 편지 창을 다시 — 30분 안에만
@@ -2600,6 +2609,7 @@ function letterAfterLogin() {
 async function letterStart() {
   S.letterInfo = await letterBoxInfo();
   paintLetterSlot();
+  paintLetterIcon();
   if (param('letter') !== null) {
     history.replaceState(history.state, '', urlWith({ letter: null }));
     openLetterComposer();
@@ -2722,6 +2732,196 @@ async function openLetterComposer() {
   paintName(); paintHint(); paintCount(); paintPapers(); paintPhoto();
   const d = sheet(form, { cls: 'composer letter-composer', label: '편지 보내기', sticky: true, onClose: () => { if (photo) URL.revokeObjectURL(photo.preview); } });
   d.addEventListener('cancel', async (e) => { e.preventDefault(); if (!busy && (await maybeLeave())) d.dismiss(); });
+}
+
+// ---------- DJ 편지함 — 주인이 DJ 계정으로 로그인했을 때(2026-12-09) ----------
+// 함수 bakje-letter 의 주인 길(list·mark·remove·block·unblock-all·settings)은 x-bj-session + 앨범 주인만 — 주인 기기 서명은 안 받는다.
+const LETTER_GONE = '이미 지워진 편지예요.';
+const LETTER_NEED_ACCOUNT = '편지함은 DJ 계정으로 로그인하면 쓸 수 있어요. 내 정보 › DJ 계정으로 이 앨범 관리하기를 먼저 해 주세요.';
+async function letterCall(route, body = {}) {
+  try { return await call(LETTER + route, { method: 'POST', body: { album: ALBUM, ...body }, session: true }); }
+  catch (e) { if (e.status === 401) dropSession(); throw e; }
+}
+const letterWho = (l) => (l.kind === 'anon' || !l.name ? '익명' : l.name);
+const letterLeft = (l) => Math.max(1, Math.ceil((Number(l.expires) - Date.now()) / 86400000));
+function letterWhoEl(l) {
+  return h('span', { class: 'lt-who' }, h('b', { text: letterWho(l) }),
+    l.kind === 'nick' ? h('span', { class: 'lt-nick', title: '먼치킨 닉네임', 'aria-label': '먼치킨 닉네임' }, icon('check')) : null,
+    l.kind === 'custom' ? h('span', { class: 'tag', text: '직접 쓴 이름' }) : null);
+}
+// 맨 위 줄 편지함 아이콘(주인만 — 새 편지 수 점)
+function letterIconButton() {
+  if (!S.owner || !S.letterInfo) return null;
+  const n = S.letterInfo.n || 0;
+  return h('button', { class: 'icon-btn lt-icon', id: 'lt-icon', type: 'button', 'aria-label': n ? `편지함 · 새 편지 ${n}통` : '편지함', title: '편지함', onclick: () => openLetterBox() },
+    icon('letter'), n ? h('i', { class: 'bell-dot', text: n > 99 ? '99+' : String(n) }) : null);
+}
+function paintLetterIcon() { paintLetterSlot(); const b = $('#lt-icon'); const nb = letterIconButton(); if (b && nb) b.replaceWith(nb); else if (b) b.remove(); else if (nb) $('#bell')?.before(nb); }
+async function refreshLetterInfo() { S.letterInfo = await letterBoxInfo(); paintLetterSlot(); paintLetterIcon(); }
+
+// [사진 저장]: 송출 배경과 같은 그림(LetterDraw — 1080×1920, 사진 장 + 글 장)을 만들어 휴대폰은 공유 창(사진 저장), PC 는 내려받기
+async function saveLetterImages(l) {
+  if (!globalThis.LetterDraw) throw Error('잠시 문제가 생겼어요. 새로 고침한 뒤 다시 해 주세요.');
+  let photo = null;
+  if (l.photo?.url) {
+    let res;
+    try { res = await fetch(l.photo.url, { cache: 'no-store' }); } catch { throw Error('인터넷 연결을 확인해 주세요.'); }
+    if (!res.ok) throw Error('사진을 불러오지 못했어요. 편지함을 다시 열어 주세요.');
+    photo = await createImageBitmap(await res.blob());
+  }
+  const pages = await LetterDraw.draw({ kind: l.kind, name: l.name, text: l.text, paper: l.paper, at: l.at }, {
+    photo, fonts: { pen: '"Nanum Pen Script"', body: '"Pretendard Variable"' },
+    makeCanvas: (w, hh) => Object.assign(document.createElement('canvas'), { width: w, height: hh }) });
+  const files = [];
+  for (const [i, p] of pages.entries()) {
+    const blob = await LetterDraw.toJpeg(p.canvas);
+    files.push(new File([blob], `편지-${l.id}-${i + 1}.jpg`, { type: 'image/jpeg' }));
+    p.canvas.width = p.canvas.height = 0;
+  }
+  photo?.close?.();
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files })) {
+    try { await navigator.share({ files }); } catch (e) { if (e?.name === 'AbortError') return false; throw e; }
+  } else {
+    for (const f of files) {
+      const a = h('a', { href: URL.createObjectURL(f), download: f.name, hidden: true });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    }
+  }
+  return true;
+}
+
+function openLetterBox() {
+  if (!acctOwner()) { toast(LETTER_NEED_ACCOUNT, true); return; }
+  const box = h('div', { class: 'sheet-body lt-box' }, h('p', { class: 'muted', text: '불러오는 중…' }));
+  const title = h('h2', { text: '편지함' });
+  const back = h('button', { class: 'icon-btn lt-back', type: 'button', 'aria-label': '목록으로', hidden: true, onclick: () => showList() }, icon('left'));
+  let data = null;
+  const gone = () => { toast(LETTER_GONE, true); load(); };
+  async function load() {
+    try {
+      data = await letterCall('list');
+      S.letterInfo = { ...(S.letterInfo || {}), open: data.settings?.on !== false && (S.letterInfo?.open ?? true), n: data.letters.filter((x) => x.state === 'new').length };
+      paintLetterIcon();
+      showList();
+    } catch (e) { box.replaceChildren(h('p', { class: 'bad', text: e.message })); }
+  }
+  function row(l) {
+    const thumb = l.photo ? h('img', { class: 'lt-thumb', src: l.photo.url, alt: '', loading: 'lazy' }) : h('span', { class: 'lt-thumb paper-' + l.paper }, icon('letter'));
+    return h('li', null, h('button', { class: 'lt-row' + (l.state === 'new' ? ' new' : ''), type: 'button', onclick: () => showLetter(l) },
+      thumb,
+      h('span', { class: 'lt-main' },
+        h('span', { class: 'lt-top' }, letterWhoEl(l), l.state === 'new' ? h('span', { class: 'tag new', text: '새 편지' }) : l.state === 'used' ? h('span', { class: 'tag', text: '사용함' }) : null),
+        h('span', { class: 'lt-text', text: l.text ? [...l.text.replace(/\s+/g, ' ')].slice(0, 40).join('') + ([...l.text].length > 40 ? '…' : '') : (l.photo ? '(사진만 보냈어요)' : '') }),
+        h('span', { class: 'muted small', text: `${LetterDraw.when(l.at)} · ${letterLeft(l)}일 뒤 지워져요` }))));
+  }
+  function showList() {
+    title.textContent = '편지함'; back.hidden = true;
+    const rows = data?.letters || [];
+    box.replaceChildren(...[
+      data?.full ? h('p', { class: 'notice warn', lines: '편지함이 가득 찼어요. 지금은 새 편지를 받지 못해요. 다 본 편지를 지우면 다시 받아요.' }) : null,
+      data?.settings && !data.settings.on ? h('p', { class: 'notice', lines: '지금은 편지함을 닫아 두었어요. 설정에서 다시 열 수 있어요.' }) : null,
+      rows.length ? h('ul', { class: 'lt-list' }, rows.map(row))
+        : h('p', { class: 'muted lt-empty', lines: '아직 받은 편지가 없어요. 설정 › 편지함에서 편지함 주소를 복사해 청취자에게 알려 주세요.' }),
+      h('p', { class: 'muted small', lines: '편지는 받은 뒤 7일이 지나면 저절로 지워져요. 사진 저장으로 남겨 둘 수 있어요.' })].filter(Boolean));
+    box.scrollTop = 0;
+  }
+  function showLetter(l) {
+    title.textContent = letterWho(l) === '익명' ? '익명의 편지' : `${letterWho(l)}님의 편지`; back.hidden = false;
+    const status = h('p', { class: 'status', role: 'status' });
+    const save = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+      save.disabled = true; status.classList.remove('bad'); status.textContent = '그림을 만드는 중…';
+      try {
+        const done = await saveLetterImages(l);
+        status.textContent = '';
+        if (!done) return;
+        toast('사진으로 저장했어요');
+        if (l.state !== 'used') { l.state = 'used'; letterCall('mark', { id: l.id, state: 'used' }).catch(() => { /* 다음에 */ }); }
+      } catch (e) { letterSay(status, e.message, true); }
+      finally { save.disabled = false; }
+    } }, icon('photo'), h('span', { text: '사진 저장' }));
+    const del = h('button', { class: 'btn danger', type: 'button', text: '지우기', onclick: async () => {
+      if (!await confirmBox('이 편지를 지울까요? 되돌릴 수 없어요.', '지우기', true)) return;
+      try { await letterCall('remove', { id: l.id }); toast('편지를 지웠어요'); load(); }
+      catch (e) { if (e.status === 404) { toast(LETTER_GONE, true); load(); } else toast(e.message, true); }
+    } });
+    const block = h('button', { class: 'btn danger', type: 'button', text: '막기', onclick: async () => {
+      const who = letterWho(l) === '익명' ? '이 편지를 보낸 사람' : `${letterWho(l)}님`;
+      if (!await confirmBox(`${who}이 이 앨범에 편지를 보내지 못하게 할까요? 설정 › 편지함에서 모두 풀 수 있어요.`, '막기', true)) return;
+      try { await letterCall('block', { id: l.id }); toast('막았어요'); }
+      catch (e) { if (e.status === 404) gone(); else toast(e.message, true); }
+    } });
+    box.replaceChildren(h('article', { class: 'lt-detail' },
+      l.photo ? h('img', { class: 'lt-photo', src: l.photo.url, alt: '보낸 사진' }) : null,
+      h('div', { class: 'lt-paper paper-' + l.paper },
+        h('p', { class: 'lt-meta' }, letterWhoEl(l), h('span', { class: 'muted small', text: LetterDraw.when(l.at) })),
+        l.text ? h('p', { class: 'lt-body', text: l.text }) : null),
+      h('p', { class: 'muted small', text: `${letterLeft(l)}일 뒤 지워져요` }),
+      h('div', { class: 'row lt-actions' }, save, block, del),
+      status));
+    box.scrollTop = 0;
+    if (l.state === 'new') {
+      l.state = 'read';
+      letterCall('mark', { id: l.id, state: 'read' }).then(() => {
+        if (S.letterInfo) { S.letterInfo.n = Math.max(0, (S.letterInfo.n || 0) - 1); paintLetterIcon(); }
+      }).catch((e) => { if (e.status === 404) { toast(LETTER_GONE, true); load(); } });
+    }
+  }
+  const d = sheet(h('div', { class: 'settings' },
+    h('div', { class: 'sheet-head' }, back, title, h('button', { class: 'icon-btn', type: 'button', 'aria-label': '닫기', onclick: () => d.dismiss() }, icon('close'))),
+    box), { cls: 'settings-sheet letter-box', label: '편지함' });
+  load();
+}
+
+// 설정 › 편지함
+const letterBoxUrl = () => (LOCAL ? location.origin + location.pathname + '?album=' + ALBUM + '&letter' : 'https://' + prettyHost() + location.pathname + '?letter');
+function ownerLetterSettings() {
+  if (!acctOwner()) return [h('h3', { text: '편지함' }), h('p', { class: 'muted small', lines: LETTER_NEED_ACCOUNT })];
+  const on = h('input', { type: 'checkbox', id: 'lt-on', class: 'switch', role: 'switch', disabled: true });
+  const onNote = h('p', { class: 'muted small', text: '지금 상태를 확인하는 중…' });
+  const modeSeg = h('div', { class: 'seg wide', role: 'radiogroup', 'aria-label': '누가 편지를 보낼 수 있나요' });
+  const modeNote = h('p', { class: 'muted small' });
+  const blockLine = h('div', { class: 'row lt-blocks' });
+  let cur = null;
+  function paint(st, blocked) {
+    cur = st;
+    on.checked = st.on; on.disabled = false;
+    onNote.replaceChildren(linesOf(st.on ? '청취자가 이 앨범에 편지를 보낼 수 있어요.' : '새 편지를 받지 않아요. 받은 편지는 그대로 있어요.'));
+    modeSeg.replaceChildren(...[['member', '로그인한 사람만'], ['anyone', '누구나']].map(([k, label]) => h('button', {
+      type: 'button', role: 'radio', 'aria-checked': String(st.mode === k), class: st.mode === k ? 'on' : '', onclick: () => { if (cur.mode !== k) save({ mode: k }); } }, label)));
+    modeNote.replaceChildren(linesOf(st.mode === 'anyone' ? '로그인하지 않은 사람도 보낼 수 있어요. 이름은 익명이나 직접 쓴 이름으로 보여요.' : '먼치킨 계정으로 로그인한 사람만 보낼 수 있어요.'));
+    if (blocked != null) paintBlocks(blocked);
+  }
+  function paintBlocks(n) {
+    blockLine.replaceChildren(...[h('span', { class: 'muted small', text: n ? `막은 사람 ${num(n)}명` : '막은 사람이 없어요.' }),
+      n ? h('button', { class: 'btn small', type: 'button', text: '모두 풀기', onclick: async () => {
+        if (!await confirmBox('막은 사람을 모두 풀까요?', '모두 풀기')) return;
+        try { await letterCall('unblock-all'); toast('모두 풀었어요'); paintBlocks(0); } catch (e) { toast(e.message, true); }
+      } }) : null].filter(Boolean));
+  }
+  async function save(change) {
+    on.disabled = true;
+    try { const r = await letterCall('settings', change); paint(r.settings); refreshLetterInfo(); toast(r.settings.on ? '편지함을 열었어요' : '편지함을 닫았어요'); }
+    catch (e) { if (cur) paint(cur); toast(e.message, true); }
+  }
+  on.addEventListener('change', () => save({ on: on.checked }));
+  letterCall('list').then((r) => paint(r.settings || { on: true, mode: 'member' }, Number(r.blocked) || 0))
+    .catch((e) => onNote.replaceChildren(h('span', { class: 'bad', text: e.message })));
+  const url = letterBoxUrl();
+  return [
+    h('h3', { text: '편지함' }),
+    h('label', { class: 'switch-row', for: 'lt-on' }, h('span', { text: '편지 받기' }), on),
+    onNote,
+    h('h4', { text: '누가 보낼 수 있나요' }), modeSeg, modeNote,
+    blockLine,
+    h('h4', { text: '편지함 주소' }),
+    h('div', { class: 'row lt-url' }, h('code', { text: url.replace(/^https?:\/\//, '') }),
+      h('button', { class: 'btn small', type: 'button', text: '주소 복사', onclick: async () => {
+        try { await navigator.clipboard.writeText(url); toast('편지함 주소를 복사했어요'); } catch { prompt('이 주소를 복사해 주세요', url); }
+      } })),
+    h('p', { class: 'muted small', lines: `주소 끝의 '?letter' 로 들어오면 바로 편지 쓰기 창이 열려요. 방송 공지나 프로필에 올려 두세요.` }),
+    h('button', { class: 'btn soft', type: 'button', onclick: () => openLetterBox() }, icon('letter'), h('span', { text: '받은 편지 보기' }))
+  ];
 }
 
 // ---------- 실시간 뽑기판(2026-11-10) ----------
@@ -2960,5 +3160,9 @@ function noAlbum(message) {
   membersDone.catch(() => { /* 회원 없이도 */ }).then(letterStart);
   countVisit();
   checkOwner();
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - (S.feed?.snapAt || 0) > 30000) refresh(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (Date.now() - (S.feed?.snapAt || 0) > 30000) refresh();
+    if (S.owner && S.letterInfo) refreshLetterInfo();
+  });
 })();
