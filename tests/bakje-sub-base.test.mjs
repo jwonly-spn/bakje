@@ -333,7 +333,7 @@ test('health: v 8 · sub true(그 밖의 표시는 그대로 — 2026-12-07 main
   const s = setup();
   const h = await s.get('health');
   assert.equal(h.status, 200);
-  assert.equal(h.body.v, 8);
+  assert.equal(h.body.v, 9);
   assert.equal(h.body.sub, true);
   for (const k of ['year', 'addon', 'push', 'newAlbum', 'albumGate', 'munchkinPass', 'card', 'receipt', 'amb', 'opMsg', 'opMsgAll']) assert.equal(h.body[k], true, k);
   assert.equal(PAID_FROM, K('2027-01-01T00:00'));
