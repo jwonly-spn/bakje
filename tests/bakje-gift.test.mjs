@@ -77,7 +77,7 @@ test('ops-gift: 같은 key 로 두 번(답이 끊겨 다시 보냄) → 선물 �
   assert.equal(until(s, 'mEtc'), null);
 });
 
-test('ops-gift: 막힌 계정·없는 회원·기간·key 가 틀리면 400 — 아무것도 안 바뀜 · 1/1 뒤 1년 선물은 지금부터 360일(남은 기간 뒤에 이어 붙음)', async () => {
+test('ops-gift: 막힌 계정·없는 회원·기간·key 가 틀리면 400 — 아무것도 안 바뀜 · 1/1 뒤 1년 선물은 남은 기간 끝부터 달력 1년(남은 기간 뒤에 이어 붙음)', async () => {
   const s = setup({ now: BEFORE_DEC });
   s.T.bj_members.find((m) => m.id === 'mEtc').state = 'banned';
   const bad = [
@@ -96,11 +96,11 @@ test('ops-gift: 막힌 계정·없는 회원·기간·key 가 틀리면 400 — 
   }
   assert.equal(s.T.bj_orders.length, 0);
   assert.equal(s.T.bj_entitlements.length, 0);
-  // 1/1 뒤: 남은 기간이 있으면 그 끝부터, 1년 = 360일
+  // 1/1 뒤: 남은 기간이 있으면 그 끝부터, 1년 = 달력 1년(2027-01-15 12시 → 2028-01-15 12시)
   const t = setup({ now: AFTER_JAN, ents: [{ member: 'mDj', product: 'munchkin', until: AFTER_JAN + 5 * DAY }] });
   const r = ok(await gift(t, 'mOp', { months: 12 }));
-  assert.equal(r.until, AFTER_JAN + 5 * DAY + 360 * DAY);
-  assert.equal(until(t), AFTER_JAN + 5 * DAY + 360 * DAY);
+  assert.equal(r.until, K('2028-01-15T12:00'));
+  assert.equal(until(t), K('2028-01-15T12:00'));
   // 앨범 기간은 건드리지 않음(먼치킨 이용권만)
   assert.equal(t.T.bj_entitlements.filter((e) => e.product === 'album').length, 0);
 });

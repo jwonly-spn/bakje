@@ -15,6 +15,8 @@ const ALBUM_BETA = '추억앨범은 지금 베타 테스트 중이라 아직 신
 
 // ================= 시험 =================
 
+const YEAR_END = Date.parse('2028-01-01T00:00:00+09:00');   // 1/1 전 1년치 = 2027-01-01 0시부터 달력 1년(2026-12-12 고침 — 전엔 360일이라 2027-12-27)
+
 test('함수 글에 백슬래시-u 글자 표기가 없다(MCP 로 올릴 때 풀려 버림)', () => {
   assert.ok(!/\\u[0-9a-fA-F]{4}/.test(raw));
   assert.ok(!/\\u\{/.test(raw));
@@ -201,9 +203,9 @@ test('① 가진 앨범 연장(먼치킨 + 추억앨범 1년) · 새 추억앨�
   assert.equal(st.pay.totalAmount, 50000);
   s.net.payments['mk-' + st.order.id] = payment(st.order);
   assert.equal(ok(await s.call('mDj', 'card-done', { id: st.order.id })).state, 'paid');
-  assert.equal(entOf(s, 'mDj', 'munchkin'), PAID_FROM + 360 * DAY);
-  assert.equal(entOf(s, 'mDj', 'album'), PAID_FROM + 360 * DAY);
-  assert.equal(s.T.bj_albums.find((a) => a.id === 'abamtol').paid_until, PAID_FROM + 360 * DAY);
+  assert.equal(entOf(s, 'mDj', 'munchkin'), YEAR_END);
+  assert.equal(entOf(s, 'mDj', 'album'), YEAR_END);
+  assert.equal(s.T.bj_albums.find((a) => a.id === 'abamtol').paid_until, YEAR_END);
   const n = ok(await s.call('mEtc', 'card-start', { plan: 'album', months: 1, newAlbum: { label: '달빛', name: '달빛 추억앨범' } }));
   assert.ok(row(s, n.order.id).want_host.endsWith('.xn--s22bu18a0ub.com'));
   assert.equal(ok(await s.call('mEtc', 'card-start', { plan: 'album', months: 1, newAlbum: { label: '달빛', name: '달빛 추억앨범' } })).order.id, n.order.id);
@@ -498,10 +500,10 @@ test('⑪ 지금 계좌이체 흐름 그대로: order · sent · ops-confirm(1/1
   assert.equal((await s.call('mDj', 'ops-confirm', { id: r.order.id })).status, 403);
   const conf = ok(await s.call('mOp', 'ops-confirm', { id: r.order.id }));
   assert.equal(conf.order.state, 'paid');
-  assert.equal(conf.until.munchkin, PAID_FROM + 360 * DAY);
-  assert.equal(entOf(s, 'mDj', 'munchkin'), PAID_FROM + 360 * DAY);
+  assert.equal(conf.until.munchkin, YEAR_END);
+  assert.equal(entOf(s, 'mDj', 'munchkin'), YEAR_END);
   assert.equal((await s.call('mOp', 'ops-confirm', { id: r.order.id })).status, 404, '두 번 확인은 안 돼요');
-  assert.equal(entOf(s, 'mDj', 'munchkin'), PAID_FROM + 360 * DAY);
+  assert.equal(entOf(s, 'mDj', 'munchkin'), YEAR_END);
   assert.equal(s.net.calls.length, 0);
 });
 
@@ -515,23 +517,24 @@ test('⑪ 변경 3: 추억앨범 계좌이체도 1/1 전 확인은 1/1 부터(�
   const n = ok(await s.call('mEtc', 'order', { plan: 'bundle', months: 12, newAlbum: { label: '달빛', name: '달빛 추억앨범' } })).order;
   const nc = ok(await s.call('mOp', 'ops-confirm', { id: n.id }));
   assert.ok(nc.order.newAlbum);
-  assert.equal(nc.until.munchkin, PAID_FROM + 360 * DAY);
-  assert.equal(nc.until.album, PAID_FROM + 360 * DAY);
+  assert.equal(nc.until.munchkin, YEAR_END);
+  assert.equal(nc.until.album, YEAR_END);
   const made = s.T.bj_albums.find((x) => x.id === row(s, n.id).album);
-  assert.equal(made.paid_until, PAID_FROM + 360 * DAY);
+  assert.equal(made.paid_until, YEAR_END);
   const j = setup({ now: AFTER_JAN, albums: [{ id: 'abamtol', name: '밤톨 추억앨범', state: 'active', paid_until: null }], owners: [{ album: 'abamtol', member: 'mDj', created: 1 }] });
   const ja = ok(await j.call('mDj', 'order', { plan: 'album', months: 1 })).order;
   assert.equal(ok(await j.call('mOp', 'ops-confirm', { id: ja.id })).until.album, AFTER_JAN + 30 * DAY);
 });
 
-test('⑪ 추가(add-album) 금액: 한 달 값(1년치면 1년 값 ÷ 12) × 남은 날 ÷ 30, 100원 올림 — 남은 날은 1/1 부터 센다(변경 3)', async () => {
+test('⑪ 추가(add-album) 금액: 한 달 값 × 남은 날 ÷ 30(1년치면 1년 값 × 남은 날 ÷ 365, 1년 값까지), 100원 올림 — 남은 날은 1/1 부터 센다(변경 3)', async () => {
   const s = setup({ now: AFTER_DEC, albums: [{ id: 'abamtol', name: '밤톨 추억앨범', state: 'active', paid_until: null }], owners: [{ album: 'abamtol', member: 'mDj', created: 1 }] });
   const y = ok(await s.call('mDj', 'order', { plan: 'munchkin', months: 12 })).order;
   assert.equal(y.amount, 30000);
   ok(await s.call('mOp', 'ops-confirm', { id: y.id }));
-  const end = PAID_FROM + 360 * DAY;
+  const end = YEAR_END;
   const days = Math.ceil((end - PAID_FROM) / DAY);
-  const expect = Math.ceil((2500 * days / 30) / 100) * 100;
+  const expect = 30000;   // 1년치 기준 = 1년 값 × 남은 날(365) ÷ 365 — 1년 값을 넘지 않음(2026-12-12 고침 — 전엔 ÷30 이라 30,500원)
+  assert.equal(days, 365);
   const info = ok(await s.call('mDj', 'info'));
   assert.equal(info.addons['add-album'].amount, expect);
   assert.equal(info.addons['add-album'].until, end);

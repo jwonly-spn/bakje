@@ -118,6 +118,16 @@ const PLANS: Record<string, { name: string; products: string[] }> = {
 const ADDON: Record<string, { have: string; add: string }> = { 'add-album': { have: 'munchkin', add: 'album' }, 'add-munchkin': { have: 'album', add: 'munchkin' } };
 const MONTHS = [1, 12];
 const DAY = 86400000, MONTH_MS = 30 * DAY;
+// 이용 기간 더하기(2026-12-12 지원 님 "응 고쳐" — 1년이 30일×12 = 360일이라 1년치가 12/26 에 끝나던 것):
+//  12개월마다 = 한국 시각 달력으로 1년(2027-01-01 0시 → 2028-01-01 0시 · 2/29 는 다음 해 3/1) · 나머지 달 = 30일(1개월 이용권·정기결제·추가 값 ÷30 은 그대로)
+const KST_SHIFT = 9 * 3600000;
+const plusYearsKst = (ms: number, years: number) => {
+  if (!years) return ms;
+  const d = new Date(ms + KST_SHIFT);
+  d.setUTCFullYear(d.getUTCFullYear() + years);
+  return d.getTime() - KST_SHIFT;
+};
+const plusMonths = (from: number, months: number) => plusYearsKst(from, Math.floor(months / 12)) + (months % 12) * MONTH_MS;
 const ALPHA = 'abcdefghijkmnpqrstuvwxyz23456789';
 const enc = new TextEncoder();
 
@@ -375,7 +385,7 @@ async function tempPassOf(member: string, now: number) {
 const ALBUM_BETA = '추억앨범은 지금 베타 테스트 중이라 아직 신청할 수 없어요. 추후 공개할게요.';
 const yearOf = (c: any, k: string) => c.year[k] || c.prices[k] * 12;
 const priceOf = (c: any, plan: string, months: number) => (months === 12 ? yearOf(c, plan) : c.prices[plan] * months);
-// 추가 값: 더하는 것의 한 달 값 × 남은 날 ÷ 30, 100원 단위 올림. 끝나는 날은 가진 이용권과 같게.
+// 추가 값: 더하는 것의 한 달 값 × 남은 날 ÷ 30, 100원 단위 올림(1년치로 샀으면 1년 값 × 남은 날 ÷ 365). 끝나는 날은 가진 이용권과 같게.
 //  한 달 값 = 가진 이용권을 1년치로 샀으면 더하는 것 1년 값 ÷ 12(예: 30,000 ÷ 12 = 2,500), 달마다 샀으면 더하는 것 월 값.
 function addonQuote(c: any, plan: string, ents: Record<string, number>, now: number, yearly: boolean) {
   const a = ADDON[plan];
@@ -388,7 +398,11 @@ function addonQuote(c: any, plan: string, ents: Record<string, number>, now: num
   const days = Math.ceil((end - from) / DAY);
   const perMonth = yearly ? yearOf(c, a.add) / 12 : c.prices[a.add];
   if (!(perMonth > 0)) return null;
-  const amount = Math.ceil((perMonth * days / 30) / 100) * 100;
+  // 1년치 기준(2026-12-12 — 1년이 달력 1년이 되며 ÷30 이면 365일 = 30,500원으로 1년 값보다 비싸지던 것): 1년 값 × 남은 날 ÷ 365,
+  //  윤년 366일이어도 1년 값을 넘지 않게(남은 날이 들어가는 해 수 × 1년 값까지)
+  const amount = yearly
+    ? Math.min(Math.ceil((yearOf(c, a.add) * days / 365) / 100) * 100, yearOf(c, a.add) * Math.ceil(days / 366))
+    : Math.ceil((perMonth * days / 30) / 100) * 100;
   return { amount, until: end, days, perMonth: Math.round(perMonth), yearly };
 }
 // 가진 이용권을 마지막으로 1년치로 샀는지(마지막 확인된 일반 신청 기준)
@@ -658,10 +672,10 @@ async function grantOrder(o: any, now: number, card = false) {
       albumFail = e instanceof Fail ? e.message : BROKEN;
     }
   }
-  // 일반: 지금(또는 남은 끝)부터 개월 수 × 30일 더함 · 추가(months 0): 맞춘 끝나는 날(until_to)까지
+  // 일반: 지금(또는 남은 끝)부터 개월 수만큼 더함(plusMonths — 1년 = 달력 1년 · 1개월 = 30일) · 추가(months 0): 맞춘 끝나는 날(until_to)까지
   //  무료 기간(12월 31일까지)에 확인돼도 1월 1일부터 센다 — 먼치킨(v5)·추억앨범과 앨범 결제 끝나는 날 모두(변경-1123). 새 앨범은 바로 만들어져 그 전에도 쓴다
-  const add = o.months * MONTH_MS, out: Record<string, number> = {};
-  const next = (cur: number) => (o.months ? Math.max(now, cur, PAID_FROM) + add : Math.max(cur, Number(o.until_to) || now));
+  const out: Record<string, number> = {};
+  const next = (cur: number) => (o.months ? plusMonths(Math.max(now, cur, PAID_FROM), Number(o.months)) : Math.max(cur, Number(o.until_to) || now));
   if (o.member) {
     const ents = await entsOf(o.member);
     for (const p of PLANS[o.plan].products) {
@@ -961,9 +975,9 @@ function subEnds(plan: string, ents: Record<string, number>, albumPaid: number |
 }
 // 지금 가장 먼저 끝나는 날
 const subEndOf = (plan: string, ents: Record<string, number>, albumPaid: number | null) => Math.min(...subEnds(plan, ents, albumPaid));
-// 지금 결제하면 가장 먼저 끝나는 날 — grantOrder 와 같은 셈(제품마다 max(지금, 끝, 1/1) + 개월 × 30일)
+// 지금 결제하면 가장 먼저 끝나는 날 — grantOrder 와 같은 셈(제품마다 plusMonths(max(지금, 끝, 1/1), 개월))
 const quoteEnd = (plan: string, months: number, ents: Record<string, number>, albumPaid: number | null, now: number) =>
-  Math.min(...subEnds(plan, ents, albumPaid).map((end) => Math.max(now, end, PAID_FROM) + months * MONTH_MS));
+  Math.min(...subEnds(plan, ents, albumPaid).map((end) => plusMonths(Math.max(now, end, PAID_FROM), months)));
 // 회차 금액 = min(동의한 금액, 지금 가격) — 가격을 내리면 내린 값, 올리면 옛 값. 그 이용권이 준비 중(월 값 0 — buildOrder 와 같은 뜻)이면 0
 const subCharge = (sub: any, c: any) => (c.prices[sub.plan] > 0 ? Math.min(Number(sub.amount) || 0, priceOf(c, sub.plan, Number(sub.months))) : 0);
 // 화면에 주는 구독 — 비밀 칸 없음(SUB_COLS 로 읽은 줄)

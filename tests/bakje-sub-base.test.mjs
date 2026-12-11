@@ -77,9 +77,9 @@ test('subEndOf(plan, ents, albumPaid) = 그 이용권 제품들의 끝(없으면
   assert.equal(m.subEndOf('bundle', { munchkin: K('2027-01-31T00:00') }, K('2027-03-02T00:00')), 0, '앨범 이용권 줄이 없으면 0');
 });
 
-test('quoteEnd = 제품마다 max(지금, 끝, 1/1) + 개월 × 30일 중 가장 이른 날(grantOrder 와 같은 셈)', () => {
+test('quoteEnd = 제품마다 max(지금, 끝, 1/1) + 개월(1년 = 달력 1년 · 1개월 = 30일) 중 가장 이른 날(grantOrder 와 같은 셈)', () => {
   assert.equal(m.quoteEnd('bundle', 1, {}, 0, K('2026-11-30T12:00')), K('2027-01-31T00:00'));
-  assert.equal(m.quoteEnd('bundle', 12, {}, 0, K('2026-11-30T12:00')), K('2027-12-27T00:00'));
+  assert.equal(m.quoteEnd('bundle', 12, {}, 0, K('2026-11-30T12:00')), K('2028-01-01T00:00'));   // 1년 = 달력 1년(2026-12-12 고침)
   assert.equal(m.quoteEnd('munchkin', 1, { munchkin: K('2027-01-20T00:00') }, null, K('2027-01-10T12:00')), K('2027-02-19T00:00'));
   // 묶음: 앨범 쪽이 더 이르면 그쪽 + 30일
   assert.equal(m.quoteEnd('bundle', 1, { munchkin: K('2027-03-02T00:00'), album: K('2027-03-02T00:00') }, K('2027-02-10T00:00'), K('2027-01-10T12:00')), K('2027-03-12T00:00'));

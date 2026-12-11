@@ -29,7 +29,7 @@ test('결제 방법 세 갈래: 1개월 이용권(1회 결제) · 1개월 정기
   assert.match(plan, /h\('p', \{ class: 'plan-amount' \}, wonText\(amount\), subWay \? h\('span', \{ class: 'plan-amount-how', text: ' · 매월 자동결제 \(첫 달은 오늘 결제\)' \}\) : null\)/);
   // 1년은 정기결제 없음(서버 SUB_MONTHS [1] — SUB_YEAR_NO 와 같은 뜻) · 1년 안내 글
   assert.match(plan, /if \(pick\.months !== 1\) pick = \{ \.\.\.pick, sub: false \};/);
-  assert.match(app, /year: '1년 이용권은 한 번만 결제하는 1회 결제예요\. 12개월\(360일\) 동안 쓰고, 자동으로 연장되거나 다시 결제되지 않아요\.'/);
+  assert.match(app, /year: '1년 이용권은 한 번만 결제하는 1회 결제예요\. 1년\(12개월\) 동안 쓰고, 자동으로 연장되거나 다시 결제되지 않아요\.'/);
   assert.match(fs.readFileSync(path.join(ROOT, 'supabase', 'functions', 'bakje-billing', 'index.ts'), 'utf8'), /const SUB_MONTHS = \[1\];/);
 });
 
