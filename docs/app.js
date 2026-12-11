@@ -990,8 +990,8 @@ function render() {
   const footer = h('footer', { class: 'foot' },
     h('p', null, siteName(), !S.owner ? [' · ', h('a', { href: '?owner', text: '주인 기기 등록' })] : null),
     S.members ? h('p', { class: 'foot-links' },
-      h('a', { href: 'terms.html', target: '_blank', rel: 'noopener', text: '이용약관' }), ' · ',
-      h('a', { href: 'privacy.html', target: '_blank', rel: 'noopener', text: '개인정보처리방침' })) : null,
+      h('a', { href: 'https://xn--s22bu18a0ub.com/terms.html', target: '_blank', rel: 'noopener', text: '이용약관' }), ' · ',
+      h('a', { href: 'https://xn--s22bu18a0ub.com/privacy.html', target: '_blank', rel: 'noopener', text: '개인정보처리방침' })) : null,
     // 운영자 사업자 정보 — 평소엔 접어 두고 누르면 펼침(전자상거래법 표시 사항, 모든 앨범 같은 운영자)
     h('details', { class: 'foot-biz' },
       h('summary', { text: '사업자 정보' }),
@@ -2022,8 +2022,8 @@ const STEPS = {
       field('s-pw2', '비밀번호 확인', pw2),
       h('div', { class: 'agree' },
         h('label', { class: 'check agree-all', for: 'agree-all' }, all, h('span', { text: '모두 동의해요' })),
-        agreeRow(terms, 'agree-terms', '이용약관에 동의해요', 'terms.html'),
-        agreeRow(privacy, 'agree-privacy', '개인정보 수집·이용에 동의해요', 'privacy.html')),
+        agreeRow(terms, 'agree-terms', '이용약관에 동의해요', 'https://xn--s22bu18a0ub.com/terms.html'),
+        agreeRow(privacy, 'agree-privacy', '개인정보 수집·이용에 동의해요', 'https://xn--s22bu18a0ub.com/privacy.html')),
       st, go);
     return {
       title: '먼치킨 계정 만들기', back: 'login', focus: x.kakaoAge ? age.box : id,
@@ -2104,8 +2104,8 @@ const STEPS = {
           item('로그아웃', async () => { await logoutAll(); closeAccount(); toast('모든 추억앨범에서 로그아웃했어요'); }),
           item('탈퇴하기', () => showStep('withdraw'), 'danger')),
         h('p', { class: 'acct-foot' },
-          h('a', { href: 'terms.html', target: '_blank', rel: 'noopener', text: '이용약관' }), ' · ',
-          h('a', { href: 'privacy.html', target: '_blank', rel: 'noopener', text: '개인정보처리방침' }))
+          h('a', { href: 'https://xn--s22bu18a0ub.com/terms.html', target: '_blank', rel: 'noopener', text: '이용약관' }), ' · ',
+          h('a', { href: 'https://xn--s22bu18a0ub.com/privacy.html', target: '_blank', rel: 'noopener', text: '개인정보처리방침' }))
       ]
     };
   },
