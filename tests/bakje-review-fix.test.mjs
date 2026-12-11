@@ -475,10 +475,11 @@ test('고침 7·9·10·11(화면 글): 등록 창을 그만두면 조용히 sub-
   assert.match(app, /if \(!RETURN\) \{ if \(!S\.session\) sso = trySso\(\); else if \(!back\) ssoRemember\(\); \}/);
   const at = app.indexOf('if (back && sso) await sso;');
   assert.ok(at > 0 && at < app.indexOf('if (SUB_BACK) await subBack(SUB_BACK);') && at < app.indexOf('if (PAY_BACK) await payBack(PAY_BACK);'), 'trySso 를 먼저 기다림');
-  // 11 ①: 자동 갱신 길(켜기 창·카드 바꾸기 창·결제 칸 체크) 안내 · 카드 1회 글은 그대로
+  // 11 ①: 정기결제 길(켜기 창·카드 바꾸기 창·결제 방법 "1개월 정기결제" 결제 칸 — 2026-12-11 체크 상자 대신 따로 된 칸) 안내 · 카드 1회 글은 그대로
   assert.ok(app.includes("const PAYER_NOTE_SUB = '카드 결제창에 넘기는 정보예요. 먼치킨 서버가 결제 회사로 넘기기만 하고 저장하지 않아요.';"));
   assert.ok(app.includes("const PAYER_NOTE = '카드 결제창에 넘기는 정보예요. 결제 회사로만 보내고 먼치킨은 저장하지 않아요.';"));
-  assert.ok(app.includes("payerBox('r', st, true)") && app.includes("payerBox('c', st, true)") && app.includes('payer?.hint(SUB.on);'));
+  assert.ok(app.includes("payerBox('r', st, true)") && app.includes("payerBox('c', st, true)") && app.includes('const payer = payerBox(key, st, true);'));
+  assert.ok(!app.includes('payer?.hint('), '1회 결제 칸에서 정기결제로 바꾸는 체크 상자는 없앰(2026-12-11)');
   // 11 ②③: 다음 시도 날짜는 서버 nextAt · 실패 중이면 경고 글자
   assert.ok(!app.includes('내일 다시 해요'));
   assert.ok(app.includes('${monthDay(live.nextAt)}에 다시 해요(남은 ${live.triesLeft}번)'));

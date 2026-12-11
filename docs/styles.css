@@ -1100,6 +1100,16 @@ label, .label { font-size: 13px; font-weight: 600; color: var(--ink); margin-top
 .agree > .sub-terms:only-child { padding-top: 12px; }   /* 자동 갱신만 켜기 창 — 체크 상자 없이 동의 글만 */
 .sub-terms .status { margin: 0; }
 .sub-consent { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0 0 0 18px; font-size: 13px; line-height: 1.6; }
+/* 결제 방법 세 갈래(2026-12-11 KG 카드 심사 — 먼치킨.com 과 같은 이름): 이름 위 · 결제 방식 아래 작게(.kind-opt 와 같은 꼴) */
+.plan-seg.ways button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 52px; padding: 6px 4px; line-height: 1.25; }
+.plan-seg.ways .way-how { font-size: 11px; font-weight: 500; opacity: .8; }
+.plan-box .way-note { margin: 0; }
+/* 정기결제: 금액 줄 뒤 " · 매월 자동결제" · (필수) 동의 체크(동의 글 아래 — 칸 안 줄로 나눔) */
+.plan-amount-how { color: var(--ink-2); font-size: 15px; font-weight: 600; letter-spacing: 0; }
+.agree .check.sub-agree { align-items: flex-start; min-height: 44px; padding: 10px 12px; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.5; }
+.agree .check.sub-agree input { flex: none; margin-top: 1px; }
+.check.sub-agree em { color: var(--blue); font-style: normal; font-weight: 700; }
+.sub-agree-box > .sub-terms { padding-top: 12px; }
 .plan-btns.even { grid-template-columns: 1fr 1fr; }
 .nobr { white-space: nowrap; }
 

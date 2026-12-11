@@ -133,15 +133,10 @@ test('DJ: 같은 편지 사진은 한 번 받은 주소를 다시 쓴다(50분 �
 });
 
 // ── 개인정보 처리방침(Task 10 — 올리기 전 사용자 OK) ──
-test('개인정보 방침: 편지함 — 모으는 것·누가 보나·방송이 끝나면 지움(늦어도 하루)·막은 사람·적용 날짜', () => {
+// 2026-12-11 방침이 먼치킨.com 으로 옮겨 감(박제관 docs/privacy.html 은 넘겨 주는 페이지) → 편지함 줄·보관·쓰는 곳·적용 날짜 검사는
+//  먼치킨홈 tools/check-home.mjs("방침 1번: 편지함 줄" · "방침 3번: 편지함 보관" · "방침 2번: 쓰는 곳에 추억앨범 편지함")로 옮김.
+test('개인정보 방침: 편지함 글은 먼치킨.com 방침에 — 박제관 privacy.html 은 넘겨 주는 페이지', () => {
   const p = read('docs', 'privacy.html');
-  const row = p.match(/<tr><th scope="row">추억앨범 편지함으로 편지를 보낼 때<\/th><td>([\s\S]*?)<\/td><\/tr>/)?.[1] || '';
-  assert.ok(row, '편지함 줄이 없어요');
-  for (const s of ['보내는 이름', '글', '사진', '회원 번호', '다시 풀 수 없게 바꾼 값', '그 앨범의 DJ', '방송이 끝나면', '늦어도 받은 뒤 하루']) assert.ok(row.includes(s), s);
-  assert.ok(!/7일/.test(row));
-  const keep = p.slice(p.indexOf('<h2>3. 보관하는 기간</h2>'), p.indexOf('<h2>4.'));
-  assert.ok(keep.includes('추억앨범 편지함') && keep.includes('방송이 끝나면') && keep.includes('모두 풀기'));
-  const use = p.slice(p.indexOf('<h2>2. 쓰는 곳</h2>'), p.indexOf('<h2>3.'));
-  assert.ok(use.includes('추억앨범 편지함'));
-  assert.match(p, /<p class="doc-date">2026년 12월 \d+일부터 적용해요 \([^)]*편지함[^)]*\)<\/p>/);
+  assert.ok(p.includes('<meta http-equiv="refresh" content="0; url=https://xn--s22bu18a0ub.com/privacy.html">'));
+  assert.ok(!p.includes('추억앨범 편지함으로 편지를 보낼 때'), '옛 방침 글이 남아 있어요');
 });

@@ -1144,15 +1144,13 @@ test('v2 모집 끝 정리 뒤에도: 주소를 아직 안 정한 뽑힌 분은 
   assert.equal(s.T.bj_albums.length, 1);
 });
 
-test('운영자 앱 베타 탭은 없앰(2026-12-09 — 추억앨범 12월 무료) · 방침 글 · ops.js 판 번호(v=15 이상)', () => {
+test('운영자 앱 베타 탭은 없앰(2026-12-09 — 추억앨범 12월 무료) · ops.js 판 번호(v=15 이상)', () => {
   const ops = fs.readFileSync(path.join(ROOT, 'docs', 'ops', 'ops.js'), 'utf8');
   const html = fs.readFileSync(path.join(ROOT, 'docs', 'ops', 'index.html'), 'utf8');
-  const privacy = fs.readFileSync(path.join(ROOT, 'docs', 'privacy.html'), 'utf8');
   assert.ok(!ops.includes("'주소를 정하길 기다려요'"), '베타 신청 카드 없음');
   assert.ok(!ops.includes("fn: 'bakje-beta'") && !ops.includes('bakje-beta'), '운영자 앱이 bakje-beta 를 부르지 않음');
   assert.match(ops, /const TABS = \{ wait: '확인할 것', done: '처리한 것', mem: '회원', msgs: '보낸 메시지', set: '설정' \};/);
   assert.ok(Number(html.match(/href="ops\.css\?v=(\d+)"/)?.[1]) >= 6, 'ops.css 판 번호');
   assert.ok(Number(html.match(/src="ops\.js\?v=(\d+)"/)?.[1]) >= 15, 'ops.js 판 번호');
-  assert.ok(privacy.includes('<th scope="row">베타테스터를 신청할 때</th><td>스푼 닉네임, (뽑힌 뒤) 주소 이름·앨범 이름, 하고 싶은 말(선택),'));
-  assert.ok(!privacy.includes('원하는 주소 이름·앨범 이름'));
+  // 방침 글(베타테스터 줄)은 2026-12-11 먼치킨.com 으로 옮겨 감 — 먼치킨홈 tools/check-home.mjs "방침 1번: 베타테스터 줄" 이 본다
 });

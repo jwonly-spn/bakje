@@ -31,6 +31,8 @@
   if (q.get('why')) sessionStorage.setItem('mock_why', q.get('why'));
   if (q.get('own')) sessionStorage.setItem('mock_own', '1');
   if (q.get('late')) sessionStorage.setItem('mock_late', '1');
+  if (q.get('amb')) sessionStorage.setItem('mock_amb', '1');   // &amb=1 = 엠베서더(정기결제 칸 "엠베서더는 무료라 정기결제가 필요 없어요." 사진용 — 2026-12-11)
+  if (q.get('login')) localStorage.setItem('bj_session', 'T'.repeat(43));   // &login=1 = 로그인한 밤톨로 바로 열기(2026-12-11)
   const kind = sessionStorage.getItem('mock_kind') || 'sub-off';
   const subKind = kind.startsWith('sub') && kind !== 'sub-off';
   const tester = kind === 'tester' || subKind;
@@ -183,7 +185,7 @@
       switch (b.action) {
         case 'info': return reply({ ok: true, open: true, albumOpen: true, munchkinFrom: Date.parse('2026-11-23T00:00:00+09:00'), munchkinPaidFrom: PAID_FROM, now: Date.now(),
           bank: { bank: '토스뱅크', number: '1000-0000-0000', holder: '뉴비랩' }, prices: PRICE, year: YEAR, months: [1, 12], addons: {}, ents: entsNow(), owns: st.owns, albums: [],
-          orders: st.orders, admin: OPS, card: { ...card, sub: subCard }, subs: st.subs.map(subOut) });
+          orders: st.orders, admin: OPS, card: { ...card, sub: subCard }, subs: st.subs.map(subOut), ...(sessionStorage.getItem('mock_amb') ? { ambassador: true } : {}) });
         case 'order': { const o = newOrder(b, 'bank'); st.orders.unshift(o); save(); return reply({ ok: true, order: o, bank: {} }); }
         case 'card-start': {
           if (!card.canPay) return reply({ ok: false, error: CARD_CLOSED }, 403);

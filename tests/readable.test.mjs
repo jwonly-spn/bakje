@@ -49,12 +49,13 @@ test('모양: 끝줄 한 글자 막기(text-wrap: pretty) · 제목 고르게(ba
   assert.match(css, /\.pf-bio p \{ max-width: 36em; \}/);
 });
 
-test('약관·방침: 한 항목에 붙은 문장은 줄로 나눈다(뜻은 그대로)', () => {
+// 약관·방침: 한 항목에 붙은 문장은 줄로 나눈다 — 2026-12-11 약관·방침이 먼치킨.com 으로 옮겨 가서(박제관 것은 넘겨 주는 페이지)
+//  이 검사는 먼치킨홈 tools/check-home.mjs("한 항목에 문장이 붙어 있어요")로 옮김. 넘겨 주는 페이지 글도 한 문장씩.
+test('약관·방침(넘겨 주는 페이지): 문장마다 줄', () => {
   for (const f of ['terms.html', 'privacy.html']) {
-    const html = read('docs', f);
-    const items = [...html.matchAll(/<(li|td|p class="doc-lead")[^>]*>([\s\S]*?)<\/(li|td|p)>/g)].map((m) => m[2]);
-    assert.ok(items.length > 10, f);
-    for (const t of items) assert.ok(!/[가-힣)"][.?!](<\/b>)? [가-힣(<"]/.test(t), `${f}: 줄을 안 나눈 곳 — ${t.slice(0, 60)}`);
+    const body = read('docs', f).split('<body>')[1] || '';
+    assert.ok(body.includes('<br>'), f);
+    assert.ok(!/[가-힣)"][.?!] [가-힣(<"]/.test(body.replace(/<[^>]+>/g, (t) => (t === '<br>' ? '\n' : ''))), f);
   }
 });
 
