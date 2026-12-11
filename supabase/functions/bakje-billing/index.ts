@@ -87,6 +87,9 @@
 //     · info.tempUntil(화면 한 줄) · 한 사람당 한 번(sent 찍힌 거절·취소 신청이 있으면 없음) · 운영자·엠베서더·추억앨범은 그대로 — tempPassOf
 //     · sent 는 처음 한 번만 찍는다(고침 라운드 2 — 검토 8 Important 1: 다시 보내면 sent 가 새로 찍혀 임시 이용권이 48시간씩 계속 늘던 것)
 //  고침 라운드 2(검토 8): sub-key again 길도 새로 결제하기 직전 엠베서더면 결제 없이 끔(Minor 1) · 1년 할인 셈(boughtYearly)에서 선물 뺌(Minor 2)
+// v23(2026-12-11 KG 카드 심사 2단계 — 결제 방법 1회 결제·정기결제 나눔): 회원에게 보이는 글 "자동 갱신" → "정기결제"(subName "… 이용권 1개월 정기결제" — KG 카드 등록 창·주문 이름,
+//  SUB_YEAR_NO·SUB_ON·SUB_CHECKING·SUB_ENDED·SUB_KEY_USED·SUB_NOT_FOUND·SUB_AMB·sub-start 글 — 기록·운영자 알림 글은 그대로) · 동의 글 판 sub-2(화면이 "카드를 등록하면
+//  첫 달 ○원이 지금 바로 결제돼요"·이용 기간을 밝힘) · info.card.sub.canPay 는 비밀 값 SUB_DATA_KEY 가 있고 정기결제 채널 키가 카드 1회 채널 키와 다를 때만 · health v 10.
 // 주의: MCP 로 올릴 때 백슬래시-u 글자 표기가 풀려 버리므로 이 파일에는 그런 표기를 쓰지 않는다.
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
@@ -714,12 +717,14 @@ function cardFor(cc: any, me: any) {
 }
 // 자동 갱신 단추(v7 — info.card.sub): show = subOn all 이거나 (testers 이고 테스트 결제를 해 보는 사람)
 //  · canPay = show + 로그인 + 정기결제 채널 키·상점 아이디 + (mode live 거나 — test 동안은 — 테스트 결제를 해 보는 사람) · show 가 거짓이면 채널 키는 빈 글
+//    + (v23) 비밀 값 SUB_DATA_KEY 가 있음(없으면 카드 등록 뒤 빌링키를 잠그지 못해 503) · 정기결제 채널 키가 카드 1회 채널 키와 다름(일반결제 MID 로 정기결제가 나가지 않게)
 //  · agreeVer = 지금 동의 글 판(화면이 sub-start 에 함께 보냄 — 설계안 6-1)
 function subFor(cc: any, me: any) {
   const storeId = env('PORTONE_STORE_ID');
   const tester = testerOf(cc, me);
   const show = cc.subOn === 'all' || (cc.subOn === 'testers' && tester);
-  const canPay = show && Boolean(me) && Boolean(cc.billChannelKey && storeId) && (cc.mode === 'live' || tester);
+  const canPay = show && Boolean(me) && Boolean(cc.billChannelKey && storeId) && (cc.mode === 'live' || tester)
+    && Boolean(env('SUB_DATA_KEY')) && cc.billChannelKey !== cc.channelKey;
   return { show, canPay, channelKey: show ? cc.billChannelKey : '', agreeVer: SUB_AGREE_VER, months: SUB_MONTHS };
 }
 // 결제창에서 돌아올 주소(변경-1123 6번, 휴대폰 결제): 화면이 보낸 returnUrl 은 https 이고 주소가 먼치킨.com·www.먼치킨.com 이거나
@@ -932,8 +937,8 @@ async function recheckCards(member: string, now: number) {
 const SUB_PLANS = ['munchkin', 'album', 'bundle'];   // 자동 갱신 이용권(더하기 add-* 는 빼기) × 1개월(SUB_MONTHS)
 // 자동 갱신 기간(2026-12-09 KG이니시스 검수 "정기결제는 월 단위만"): 1개월만 · 1년 이용권은 자동 갱신 없이 한 번만 결제(일반결제 — MONTHS 그대로)
 const SUB_MONTHS = [1];
-const SUB_YEAR_NO = '자동 갱신은 1개월 이용권에서만 켤 수 있어요. 1년 이용권은 한 번만 결제해요.';
-const SUB_AGREE_VER = 'sub-1';                         // 동의 글 판
+const SUB_YEAR_NO = '정기결제는 1개월 이용권에서만 할 수 있어요. 1년 이용권은 한 번만 결제해요.';
+const SUB_AGREE_VER = 'sub-2';                         // 동의 글 판(v23 sub-2 — 첫 달 바로 결제·이용 기간을 밝힌 글)
 const RENEW_BEFORE = 3 * DAY, RENEW_HOUR = 10, RENEW_TRIES = 3, NOTICE_BEFORE = 7 * DAY;
 const LOCK_STALE = 15 * 60000, READY_TTL = DAY, RENEW_BATCH = 25;
 // bj_subs 를 답에 쓰려고 읽을 때는 늘 이 칸만 — 잠근 빌링키(billing_key)·잠근 결제하는 분(customer)·빌링키 해시(key_hash)는 빠진다
@@ -990,19 +995,19 @@ async function openText(sealed: string) {
 }
 
 // ── 자동 갱신 켜기(v7 과제 3 — 설계안 3-1·3-2·6-2·6-3) ──
-const SUB_ON = '자동 갱신이 이미 켜져 있어요. 내 정보 › 이용권에서 바꿀 수 있어요.';
-const SUB_CHECKING = '앞에서 켠 자동 갱신의 결제를 확인하고 있어요. 잠시 뒤 다시 해 주세요.';
+const SUB_ON = '정기결제가 이미 켜져 있어요. 내 정보 › 이용권에서 바꿀 수 있어요.';
+const SUB_CHECKING = '앞에서 시작한 정기결제의 결제를 확인하고 있어요. 잠시 뒤 다시 해 주세요.';
 const SUB_NO_PERIOD = '지금 쓰는 이용권이 없어요. 결제하면서 켜 주세요.';
 const SUB_KEY_BAD = '카드 등록을 확인하지 못했어요. 다시 등록해 주세요.';
-const SUB_ENDED = '이미 끝난 자동 갱신이에요. 새로 켜 주세요.';
+const SUB_ENDED = '이미 끝난 정기결제예요. 새로 켜 주세요.';
 const SUB_FIRST_FAIL = '카드 결제가 되지 않았어요. 다른 카드로 다시 켜 주세요.';
 const SUB_PAY_WAIT = '결제를 확인하고 있어요. 잠시 뒤 내 정보 › 이용권에서 확인해 주세요.';
 const CARD_CLOSED = '카드 결제는 KG이니시스 심사가 끝나면 열려요. 지금은 계좌이체로 결제할 수 있어요.';
 const NOT_READY = '이 이용권은 아직 준비 중이에요.';
-const SUB_KEY_USED = '이미 다른 자동 갱신에 쓰인 카드 등록이에요.';
-const SUB_NOT_FOUND = '자동 갱신을 찾을 수 없어요.';
+const SUB_KEY_USED = '이미 다른 정기결제에 쓰인 카드 등록이에요.';
+const SUB_NOT_FOUND = '정기결제를 찾을 수 없어요.';
 // 엠베서더(2026-12-07 합침 — 컨트롤러 판정): 이용권이 무료라 자동 갱신을 켜지 않음(sub-start·sub-card 400) · 예약 작업은 결제하지 않고 끔(renewLocked ②-2)
-const SUB_AMB = '엠베서더는 이용권이 무료라 자동 갱신을 켤 필요가 없어요.';
+const SUB_AMB = '엠베서더는 이용권이 무료라 정기결제가 필요 없어요.';
 const SUB_AMB_OFF = '🎖 엠베서더라 자동 갱신을 껐어요';
 // 카드 등록 채널(TEST·LIVE)이 구독과 어긋날 때(전체 검토 고침 1 — 보안 I-1): 첫 등록 · 카드 바꾸기
 const SUB_MODE_ON = '결제 설정이 바뀌는 중이에요. 잠시 뒤 다시 켜 주세요.';
@@ -1018,8 +1023,8 @@ async function qs<T = any>(p: PromiseLike<{ data: T; error: any }>): Promise<T> 
 }
 // 포트원 요청이 끊겼을 때 기록에는 오류 이름만(Deno fetch 오류 글에는 주소 — 빌링키 — 가 들어감)
 const errName = (e: unknown) => (e instanceof Error ? line(e.name, 40) : 'error');
-// '<이용권 이름> 이용권 <1개월|1년> 자동 갱신' — 카드 등록 창 issueName · 빌링키 결제 orderName
-const subName = (plan: string, months: number) => `${PLANS[plan].name} 이용권 ${periodText({ months })} 자동 갱신`;
+// '<이용권 이름> 이용권 <1개월|1년> 정기결제' — 카드 등록 창 issueName · 빌링키 결제 orderName(v23 — 화면 이름과 같게 "자동 갱신" → "정기결제")
+const subName = (plan: string, months: number) => `${PLANS[plan].name} 이용권 ${periodText({ months })} 정기결제`;
 // 카드 등록에서 돌아올 주소(휴대폰): returnBase(허용 목록) 또는 먼치킨.com/album 에 ?sub=<구독 번호>(포트원이 billingKey·code·message 를 덧붙임)
 const withSub = (base: string, id: string) => { const u = new URL(base || PAY_RETURN); u.searchParams.set('sub', id); return u.toString(); };
 // 포트원 빌링키 조회(설계안 6-3): 없음(404) → null · 못 물으면 503
@@ -1101,7 +1106,7 @@ async function subNow(member: string | null, plan: string, album: string | null)
 //  pay: 결제 뒤 끝(quoteEnd) · 그 3일 전 10시 / key: 지금 끝(subEndOf) · max(지금, 3일 전 10시) — none = 지금 쓰는 기간이 없음(앨범 이용권은 가진 앨범도 있어야)
 async function subPick(b: any, me: any, now: number, c: any) {
   const plan = typeof b.plan === 'string' && SUB_PLANS.includes(b.plan) ? b.plan : '';
-  if (!plan) throw fail(400, '자동 갱신할 이용권을 골라 주세요.');
+  if (!plan) throw fail(400, '정기결제할 이용권을 골라 주세요.');
   const months = Number(b.months);
   if (!MONTHS.includes(months)) throw fail(400, '기간을 골라 주세요.');
   if (!SUB_MONTHS.includes(months)) throw fail(400, SUB_YEAR_NO);
@@ -2069,14 +2074,14 @@ async function handle(req: Request, now: number) {
       const [c, cc, amb]: any = await Promise.all([cfg(), cardCfg(), isAmb(me.id)]);
       if (amb) throw fail(400, SUB_AMB);   // 엠베서더(합침 판정): 결제·카드 등록 없이 거절 — 구독 줄·신청을 만들지 않음
       if (!subFor(cc, me).canPay) throw fail(403, CARD_CLOSED);
-      if (b.agree !== true) throw fail(400, '자동 갱신 안내를 읽고 동의해 주세요.');
+      if (b.agree !== true) throw fail(400, '정기결제 안내를 읽고 동의해 주세요.');
       // 동의 글 판(전체 검토 고침 8 — 코드 I1): 화면은 자기 JS 에 박힌 판(SUB_AGREE_VER 상수)을 보낸다 — 다르면 지금 글 · 없으면(옛 화면) 새로 고치게
       if (typeof b.agreeVer !== 'string' || !b.agreeVer) throw fail(409, '화면을 새로 고친 뒤 다시 해 주세요.');
       if (b.agreeVer !== SUB_AGREE_VER) throw fail(409, '안내 글이 바뀌었어요. 다시 읽고 켜 주세요.');
       const pick = await subPick(b, me, now, c);
       const on: any[] = await q(db.from('bj_subs').select('id').eq('member', me.id).in('state', ['active', 'failing']).limit(1));
       if (on.length) throw fail(409, SUB_ON);
-      if (!await hit('bjsb:' + me.id, 3600, 10)) throw fail(429, '자동 갱신을 너무 자주 켰어요. 조금 뒤에 다시 해 주세요.');
+      if (!await hit('bjsb:' + me.id, 3600, 10)) throw fail(429, '정기결제를 너무 자주 시작했어요. 조금 뒤에 다시 해 주세요.');
       if (pick.none) throw fail(400, SUB_NO_PERIOD);
       const back = await returnBase(b.returnUrl);
       const stale = now - LOCK_STALE;
@@ -2371,7 +2376,7 @@ async function handle(req: Request, now: number) {
       const cur: any = await qs(db.from('bj_subs').select(SUB_COLS).eq('id', id).maybeSingle());
       if (!cur) throw fail(404, SUB_NOT_FOUND);
       if (cur.test_only !== true) throw fail(400, '테스트 구독만 할 수 있어요.');
-      if (cur.state !== 'active' && cur.state !== 'failing') throw fail(409, '켜져 있는 자동 갱신만 할 수 있어요.');
+      if (cur.state !== 'active' && cur.state !== 'failing') throw fail(409, '켜져 있는 정기결제만 할 수 있어요.');
       const [c, up]: any = await Promise.all([cfg(), qs(db.from('bj_subs').update({ next_at: now }).eq('id', id).eq('test_only', true).in('state', ['active', 'failing'])
         .or(`lock_at.is.null,lock_at.lt.${now - LOCK_STALE}`).select(SUB_COLS))]);
       if (!up?.[0]) throw fail(409, SUB_BUSY);
@@ -2389,7 +2394,7 @@ function makeHandler(deps: { db: any; env: (k: string) => string | undefined; fe
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const route = new URL(req.url).pathname.replace(/^.*?\/bakje-billing\/?/, '').replace(/\/+$/, '');
     try {
-      if (req.method === 'GET' && route === 'health') return json(200, { ok: true, v: 9, year: true, addon: true, push: true, newAlbum: true, albumGate: true, munchkinPass: true, card: true, receipt: true, amb: true, opMsg: true, opMsgAll: true, sub: true, freeAlbum: true });
+      if (req.method === 'GET' && route === 'health') return json(200, { ok: true, v: 10, year: true, addon: true, push: true, newAlbum: true, albumGate: true, munchkinPass: true, card: true, receipt: true, amb: true, opMsg: true, opMsgAll: true, sub: true, freeAlbum: true });
       // 예약 작업(pg_cron bj-renew — 과제 4): 열쇠가 없거나 다르면 401 {ok:false} · 답은 수만
       if (req.method === 'POST' && route === 'renew-run') {
         if (!(await renewKeyOk(req))) return await denied('renew', '열쇠');

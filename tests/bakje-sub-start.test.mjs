@@ -15,17 +15,17 @@ const K = (s) => Date.parse(s + ':00+09:00');   // 'YYYY-MM-DDTHH:mm' 한국 시
 const NOW = K('2026-11-30T12:00');               // 1/1 전(설계안 4장 보기의 날)
 const ALBUM = { id: 'amunchi', name: '먼치 추억앨범', state: 'active', paid_until: null };
 const OWN = { album: 'amunchi', member: 'mDj', created: 1 };
-const AGREE = { agree: true, agreeVer: 'sub-1' };
+const AGREE = { agree: true, agreeVer: 'sub-2' };
 const P3 = '카드 결제가 되지 않았어요. 다른 카드로 다시 켜 주세요.';
 const KEY_BAD = '카드 등록을 확인하지 못했어요. 다시 등록해 주세요.';
-const ENDED = '이미 끝난 자동 갱신이에요. 새로 켜 주세요.';
-const CHECKING = '앞에서 켠 자동 갱신의 결제를 확인하고 있어요. 잠시 뒤 다시 해 주세요.';
+const ENDED = '이미 끝난 정기결제예요. 새로 켜 주세요.';
+const CHECKING = '앞에서 시작한 정기결제의 결제를 확인하고 있어요. 잠시 뒤 다시 해 주세요.';
 const PAY_WAIT = '결제를 확인하고 있어요. 잠시 뒤 내 정보 › 이용권에서 확인해 주세요.';
-const SUB_ON = '자동 갱신이 이미 켜져 있어요. 내 정보 › 이용권에서 바꿀 수 있어요.';
+const SUB_ON = '정기결제가 이미 켜져 있어요. 내 정보 › 이용권에서 바꿀 수 있어요.';
 const NO_PERIOD = '지금 쓰는 이용권이 없어요. 결제하면서 켜 주세요.';
 const NOT_READY = '이 이용권은 아직 준비 중이에요.';
 const LOCKED = '처리하고 있어요. 잠시 뒤 다시 해 주세요.';
-const USED = '이미 다른 자동 갱신에 쓰인 카드 등록이에요.';
+const USED = '이미 다른 정기결제에 쓰인 카드 등록이에요.';
 
 const start = (s, who, body) => s.call(who, 'sub-start', { ...AGREE, start: 'pay', ...body });
 const subOf = (s, id) => s.T.bj_subs.find((x) => x.id === id);
@@ -80,7 +80,7 @@ test('sub-quote: 결제와 함께(pay) = 지금 값 · 결제 뒤 끝(quoteEnd) 
   // 1년은 자동 갱신 없음(2026-12-09 KG이니시스 검수 "정기결제는 월 단위만") — 400 · 아무것도 안 바꿈
   const year = await s.call('mDj', 'sub-quote', { plan: 'bundle', months: 12, start: 'pay' });
   assert.equal(year.status, 400);
-  assert.equal(year.body.error, '자동 갱신은 1개월 이용권에서만 켤 수 있어요. 1년 이용권은 한 번만 결제해요.');
+  assert.equal(year.body.error, '정기결제는 1개월 이용권에서만 할 수 있어요. 1년 이용권은 한 번만 결제해요.');
   assert.equal(s.T.bj_subs.length, 0);
   assert.equal(s.T.bj_orders.length, 0);
   assert.equal(s.net.calls.length, 0);
@@ -138,7 +138,7 @@ test('sub-start pay 값: 카드 등록 창 값(issue)은 서버가 정함 · bj_
   const r = ok(await start(s, 'mDj', { plan: 'bundle', months: 1, amount: 1, orderName: '화면이 보낸 값' }));
   assert.match(r.issue.issueId, /^mk-i[a-z0-9]{11}$/);
   assert.match(r.sub.id, /^s[a-z0-9]{11}$/);
-  assert.deepEqual(r.issue, { storeId: STORE, channelKey: BILL_CHANNEL, billingKeyMethod: 'CARD', issueId: r.issue.issueId, issueName: '먼치킨 PRO 이용권 1개월 자동 갱신',
+  assert.deepEqual(r.issue, { storeId: STORE, channelKey: BILL_CHANNEL, billingKeyMethod: 'CARD', issueId: r.issue.issueId, issueName: '먼치킨 PRO 이용권 1개월 정기결제',
     displayAmount: 5000, currency: 'KRW', redirectUrl: `https://xn--s22bu18a0ub.com/album/?sub=${r.sub.id}`, offerPeriod: { interval: '1m' }, customerId: 'mDj' });
   assert.equal(r.sub.state, 'ready');
   assert.equal(r.sub.plan, 'bundle');
@@ -153,7 +153,7 @@ test('sub-start pay 값: 카드 등록 창 값(issue)은 서버가 정함 · bj_
   assert.equal(sub.state, 'ready');
   assert.equal(sub.issue_id, r.issue.issueId);
   assert.equal(sub.agreed_at, NOW);
-  assert.equal(sub.agreed_ver, 'sub-1');
+  assert.equal(sub.agreed_ver, 'sub-2');
   assert.equal(sub.amount, 5000);
   assert.equal(sub.key_gone, true);
   assert.equal(sub.billing_key, null);
@@ -178,7 +178,7 @@ test('sub-start pay 값: 카드 등록 창 값(issue)은 서버가 정함 · bj_
   const y = setup({ now: NOW, card: SUB_LIVE });
   const ry = await start(y, 'mDj', { plan: 'munchkin', months: 12 });
   assert.equal(ry.status, 400);
-  assert.equal(ry.body.error, '자동 갱신은 1개월 이용권에서만 켤 수 있어요. 1년 이용권은 한 번만 결제해요.');
+  assert.equal(ry.body.error, '정기결제는 1개월 이용권에서만 할 수 있어요. 1년 이용권은 한 번만 결제해요.');
   assert.equal(y.T.bj_subs.length, 0);
   assert.equal(y.T.bj_orders.length, 0);
   assert.equal(y.net.calls.length, 0);
@@ -218,7 +218,7 @@ test('sub-start key(자동 갱신만 켜기): 신청 없음 · 구독 ready · �
   assert.equal(r.order, null);
   assert.equal(r.sub.state, 'ready');
   assert.equal(r.issue.displayAmount, 3000);
-  assert.equal(r.issue.issueName, '먼치킨 PLUS (봇) 이용권 1개월 자동 갱신');
+  assert.equal(r.issue.issueName, '먼치킨 PLUS (봇) 이용권 1개월 정기결제');
   assert.equal(s.T.bj_orders.length, 0);
   assert.equal(s.T.bj_subs.length, 1);
   assert.equal(s.net.calls.length, 0);
@@ -233,16 +233,16 @@ test('sub-start 거절: subOn off·테스트 모드 보통 회원 403 · agree �
     if (error) assert.equal(r.body.error, error);
   };
   const base = { plan: 'munchkin', months: 1, start: 'pay' };
-  await bad(400, '자동 갱신 안내를 읽고 동의해 주세요.', { ...base, agreeVer: 'sub-1' });
-  await bad(400, '자동 갱신 안내를 읽고 동의해 주세요.', { ...base, agree: 'true', agreeVer: 'sub-1' });
+  await bad(400, '정기결제 안내를 읽고 동의해 주세요.', { ...base, agreeVer: 'sub-2' });
+  await bad(400, '정기결제 안내를 읽고 동의해 주세요.', { ...base, agree: 'true', agreeVer: 'sub-2' });
   await bad(409, '안내 글이 바뀌었어요. 다시 읽고 켜 주세요.', { ...base, agree: true, agreeVer: 'old' });
   await bad(409, '화면을 새로 고친 뒤 다시 해 주세요.', { ...base, agree: true });   // 판이 없음(옛 화면 — 전체 검토 고침 8)
   await bad(409, '화면을 새로 고친 뒤 다시 해 주세요.', { ...base, agree: true, agreeVer: '' });
   await bad(400, null, { ...AGREE, ...base, plan: 'add-album' });
   await bad(400, null, { ...AGREE, ...base, months: 3 });
   // 1년은 자동 갱신 없음(12/9 KG 검수) — 결제와 함께(pay)도 자동 갱신만(key)도 400 · 구독 줄·신청을 만들지 않음
-  await bad(400, '자동 갱신은 1개월 이용권에서만 켤 수 있어요. 1년 이용권은 한 번만 결제해요.', { ...AGREE, ...base, months: 12 });
-  await bad(400, '자동 갱신은 1개월 이용권에서만 켤 수 있어요. 1년 이용권은 한 번만 결제해요.', { ...AGREE, ...base, months: 12, start: 'key' });
+  await bad(400, '정기결제는 1개월 이용권에서만 할 수 있어요. 1년 이용권은 한 번만 결제해요.', { ...AGREE, ...base, months: 12 });
+  await bad(400, '정기결제는 1개월 이용권에서만 할 수 있어요. 1년 이용권은 한 번만 결제해요.', { ...AGREE, ...base, months: 12, start: 'key' });
   await bad(400, null, { ...AGREE, ...base, start: 'later' });
   await bad(400, NO_PERIOD, { ...AGREE, ...base, start: 'key' });
   await bad(401, null, { ...AGREE, ...base }, null);
@@ -307,7 +307,7 @@ test('처음 켜기 성공(시험 1·2): 빌링키 조회 → 잠가 저장 → 
   const o = s.T.bj_orders[0];
   assert.equal(p[0].url, `https://api.portone.io/payments/${encodeURIComponent('mk-' + o.id)}/billing-key`);
   assert.equal(p[0].auth, `PortOne ${SECRET}`);
-  assert.deepEqual(p[0].body, { storeId: STORE, billingKey: k.billingKey, orderName: '먼치킨 PRO 이용권 1개월 자동 갱신',
+  assert.deepEqual(p[0].body, { storeId: STORE, billingKey: k.billingKey, orderName: '먼치킨 PRO 이용권 1개월 정기결제',
     customer: { id: 'mDj', name: { full: PAYER.name }, phoneNumber: PAYER.phone, email: PAYER.email }, amount: { total: 5000 }, currency: 'KRW' });
   assert.equal(deletes(s).length, 0);
   // 신청·기간

@@ -16,7 +16,7 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const K = (s) => Date.parse(s + ':00+09:00');   // 'YYYY-MM-DDTHH:mm' 한국 시각
 const END = K('2027-01-31T00:00');
 const MUNCHKIN_END = (member = 'mDj') => [{ member, product: 'munchkin', until: END }];
-const AGREE = { agree: true, agreeVer: 'sub-1' };
+const AGREE = { agree: true, agreeVer: 'sub-2' };
 const MODE_ON = '결제 설정이 바뀌는 중이에요. 잠시 뒤 다시 켜 주세요.';
 const MODE_SWAP = '결제 설정이 바뀌는 중이에요. 잠시 뒤 카드를 다시 바꿔 주세요.';
 const KEY_BAD = '카드 등록을 확인하지 못했어요. 다시 등록해 주세요.';
@@ -453,7 +453,7 @@ test('고침 7: 카드 등록 전(빌링키 없음) ready 구독을 끄면 그 �
 test('고침 8: 동의 글 판 — 추억앨범 화면(app.js)은 SUB_AGREE_VER 상수(서버 판과 같은 글자)를 보내고 info 의 agreeVer 를 되돌려 보내지 않음', () => {
   const app = fs.readFileSync(path.join(ROOT, 'docs', 'app.js'), 'utf8');
   const server = /const SUB_AGREE_VER = '([^']+)'/.exec(SOURCE)?.[1];
-  assert.equal(server, 'sub-1');
+  assert.equal(server, 'sub-2');
   assert.ok(app.includes(`const SUB_AGREE_VER = '${server}'`), '화면 상수 = 서버 판');
   assert.ok(!/agreeVer: [^,}]*info[^,}]*agreeVer/.test(app), 'info 값을 그대로 보내지 않음');
   assert.equal((app.match(/agreeVer: SUB_AGREE_VER/g) || []).length, 2, '결제하고 켜기 · 자동 갱신만 켜기');

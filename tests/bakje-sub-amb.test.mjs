@@ -12,9 +12,9 @@ const K = (s) => Date.parse(s + ':00+09:00');   // 'YYYY-MM-DDTHH:mm' 한국 시
 const NOW = K('2027-01-28T10:00');               // 1/31 0시에 끝나는 1개월 구독의 다음 결제 차례
 const END = K('2027-01-31T00:00');
 const AMB = { member: 'mDj', since: 1, note: '시험 엠베서더', by_member: null };
-const AMB_NO = '엠베서더는 이용권이 무료라 자동 갱신을 켤 필요가 없어요.';
+const AMB_NO = '엠베서더는 이용권이 무료라 정기결제가 필요 없어요.';
 const AMB_OFF = '🎖 엠베서더라 자동 갱신을 껐어요';
-const AGREE = { agree: true, agreeVer: 'sub-1' };
+const AGREE = { agree: true, agreeVer: 'sub-2' };
 const ZERO = { ok: true, charged: 0, failed: 0, moved: 0, stopped: 0, cleaned: 0, skipped: 0, errors: 0 };
 const ENTS = [{ member: 'mDj', product: 'munchkin', until: END }, { member: 'mEtc', product: 'munchkin', until: END }];
 
@@ -67,7 +67,7 @@ test('엠베서더 info: card.sub show·canPay 거짓·채널 키 빈 글(켜는
   assert.equal(amb.card.sub.show, false);
   assert.equal(amb.card.sub.canPay, false);
   assert.equal(amb.card.sub.channelKey, '');
-  assert.equal(amb.card.sub.agreeVer, 'sub-1');
+  assert.equal(amb.card.sub.agreeVer, 'sub-2');
   assert.equal(amb.card.canPay, true, '카드 1회 결제 칸은 그대로(엠베서더 화면이 신청 칸 대신 안내를 보임)');
   const dj = ok(await s.call('mEtc', 'info'));
   assert.equal(dj.ambassador, false);
@@ -305,7 +305,7 @@ test('운영자 엠베서더 주기(ops-amb + album): 결제 없는 자동 갱�
 test('고침 라운드 2: again 길 — 앞 결제 없음 + 엠베서더 → 결제 없이 끔(400) · 결제 POST 는 처음 끊긴 한 번뿐 · 엠베서더 아니면 전처럼 결제', async () => {
   for (const amb of [true, false]) {
     const s = setup({ now: NOW, card: SUB_LIVE });
-    const st = ok(await s.call('mDj', 'sub-start', { plan: 'munchkin', months: 1, start: 'pay', agree: true, agreeVer: 'sub-1' }));
+    const st = ok(await s.call('mDj', 'sub-start', { plan: 'munchkin', months: 1, start: 'pay', agree: true, agreeVer: 'sub-2' }));
     const k = billingKey({ billingKey: 'billing-key-r2amb' + (amb ? '1' : '2'), issueId: st.issue.issueId, customer: { id: 'mDj', name: { full: PAYER.name }, phoneNumber: PAYER.phone, email: PAYER.email } });
     s.net.keys[k.billingKey] = k;
     s.net.chargeWith(() => 'LOST_NONE');

@@ -286,7 +286,7 @@ test('가짜 포트원 빌링키: GET /billing-keys · POST /payments/{id}/billi
   assert.equal(info.issueId, undefined, '기본 가짜 키는 issueId 없음(S1)');
   assert.notEqual(PAYER.name, '밤톨', '결제자 이름은 회원 닉네임과 다름(S2)');
   assert.equal((await api('/billing-keys/billing-key-none')).status, 404);
-  const pay = (id, more = {}) => api(`/payments/${encodeURIComponent(id)}/billing-key`, { method: 'POST', body: JSON.stringify({ storeId: STORE, billingKey: k.billingKey, orderName: '먼치킨 PLUS (봇) 이용권 1개월 자동 갱신',
+  const pay = (id, more = {}) => api(`/payments/${encodeURIComponent(id)}/billing-key`, { method: 'POST', body: JSON.stringify({ storeId: STORE, billingKey: k.billingKey, orderName: '먼치킨 PLUS (봇) 이용권 1개월 정기결제',
     customer: { id: 'mDj', name: { full: PAYER.name }, phoneNumber: PAYER.phone, email: PAYER.email }, amount: { total: 3000 }, currency: 'KRW', ...more }) });
   // 기본: PAID
   const r1 = await pay('mk-oaaaaaaaaaaa');

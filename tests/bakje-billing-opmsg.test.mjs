@@ -157,7 +157,7 @@ test('health: opMsg true(v 8 — 2026-12-07 자동 갱신 합침으로 v 7 → 8
   const s = await setup();
   const j = await (await s.handler(new Request(URL_FN + '/health'))).json();
   assert.equal(j.opMsg, true);
-  assert.equal(j.v, 9);
+  assert.equal(j.v, 10);   // v23(2026-12-11 KG 2단계) 9 → 10
 });
 
 test('ops-msg-*: 운영자만(보통 회원 403 · 로그인 안 함 401) — 아무것도 안 생기고 안 지워짐', async () => {

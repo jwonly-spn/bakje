@@ -12,11 +12,11 @@ import {
 
 const K = (s) => Date.parse(s + ':00+09:00');   // 'YYYY-MM-DDTHH:mm' 한국 시각
 const BUSY = '지금 자동 결제 중이에요. 1분 뒤 다시 해 주세요.';
-const NOT_FOUND = '자동 갱신을 찾을 수 없어요.';
+const NOT_FOUND = '정기결제를 찾을 수 없어요.';
 const KEY_BAD = '카드 등록을 확인하지 못했어요. 다시 등록해 주세요.';
-const ENDED = '이미 끝난 자동 갱신이에요. 새로 켜 주세요.';
-const CHECKING = '앞에서 켠 자동 갱신의 결제를 확인하고 있어요. 잠시 뒤 다시 해 주세요.';
-const USED = '이미 다른 자동 갱신에 쓰인 카드 등록이에요.';
+const ENDED = '이미 끝난 정기결제예요. 새로 켜 주세요.';
+const CHECKING = '앞에서 시작한 정기결제의 결제를 확인하고 있어요. 잠시 뒤 다시 해 주세요.';
+const USED = '이미 다른 정기결제에 쓰인 카드 등록이에요.';
 const LOCKED = '처리하고 있어요. 잠시 뒤 다시 해 주세요.';
 const PAY_WAIT = '결제를 확인하고 있어요. 잠시 뒤 내 정보 › 이용권에서 확인해 주세요.';
 const ONLY_TEST = '테스트 구독만 할 수 있어요.';
@@ -236,7 +236,7 @@ test('카드 바꾸기(3-5): sub-card → {ok, sub, issue}(sub-start 와 같은 
   assert.deepEqual(Object.keys(a).sort(), ['issue', 'ok', 'sub']);
   assert.match(a.issue.issueId, /^mk-i[a-z0-9]{11}$/);
   assert.notEqual(a.issue.issueId, oldIssue);
-  assert.deepEqual(a.issue, { storeId: STORE, channelKey: BILL_CHANNEL, billingKeyMethod: 'CARD', issueId: a.issue.issueId, issueName: '먼치킨 PLUS (봇) 이용권 1개월 자동 갱신', displayAmount: 3000,
+  assert.deepEqual(a.issue, { storeId: STORE, channelKey: BILL_CHANNEL, billingKeyMethod: 'CARD', issueId: a.issue.issueId, issueName: '먼치킨 PLUS (봇) 이용권 1개월 정기결제', displayAmount: 3000,
     currency: 'KRW', redirectUrl: 'https://xn--s22bu18a0ub.com/album/?sub=sswap0000001', offerPeriod: { interval: '1m' }, customerId: 'mDj' });
   assert.equal(a.sub.id, 'sswap0000001');
   assert.equal(a.sub.state, 'active');

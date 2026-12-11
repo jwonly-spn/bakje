@@ -13,7 +13,7 @@ import {
 
 const BROKEN = '잠시 문제가 생겼어요. 조금 뒤에 다시 해 주세요.';
 const K = (s) => Date.parse(s + ':00+09:00');   // 'YYYY-MM-DDTHH:mm' 한국 시각
-const HIDDEN_SUB = { show: false, canPay: false, channelKey: '', agreeVer: 'sub-1', months: [1] };
+const HIDDEN_SUB = { show: false, canPay: false, channelKey: '', agreeVer: 'sub-2', months: [1] };
 const SECRET_COLS = ['billing_key', 'customer', 'key_hash'];
 const m = loadBilling(['nextAtOf', 'retryAtOf', 'kstDayStart', 'subEndOf', 'quoteEnd', 'sealText', 'openText', 'subCharge', 'subOut', 'SUB_COLS',
   'SUB_PLANS', 'SUB_AGREE_VER', 'RENEW_BEFORE', 'RENEW_HOUR', 'RENEW_TRIES', 'NOTICE_BEFORE', 'LOCK_STALE', 'READY_TTL', 'RENEW_BATCH']);
@@ -29,7 +29,7 @@ const subRow = (id, member, state, more = {}) => ({ id, member, plan: 'bundle', 
 
 test('값: 자동 갱신 이용권 셋 · 동의 글 판 · 3일 전 · 10시 · 3번 · 7일 · 15분 · 하루 · 25건', () => {
   assert.deepEqual([...m.SUB_PLANS], ['munchkin', 'album', 'bundle']);
-  assert.equal(m.SUB_AGREE_VER, 'sub-1');
+  assert.equal(m.SUB_AGREE_VER, 'sub-2');
   assert.equal(m.RENEW_BEFORE, 3 * DAY);
   assert.equal(m.RENEW_HOUR, 10);
   assert.equal(m.RENEW_TRIES, 3);
@@ -190,11 +190,11 @@ test('info card.sub: subOn off(설정에 없음) → 아무도 못 봄 · tester
   const s = setup({ card: { ...CARD, subOn: 'testers', billChannelKey: BILL_CHANNEL } });
   assert.deepEqual(ok(await s.call('mDj', 'info')).card.sub, HIDDEN_SUB);
   assert.deepEqual(ok(await s.call('mEtc', 'info')).card.sub, HIDDEN_SUB);
-  for (const who of ['mKg', 'mOp']) assert.deepEqual(ok(await s.call(who, 'info')).card.sub, { show: true, canPay: true, channelKey: BILL_CHANNEL, agreeVer: 'sub-1', months: [1] }, who);
+  for (const who of ['mKg', 'mOp']) assert.deepEqual(ok(await s.call(who, 'info')).card.sub, { show: true, canPay: true, channelKey: BILL_CHANNEL, agreeVer: 'sub-2', months: [1] }, who);
   // testers + live: 보이는 사람은 같고 결제도 그 사람만
   const tl = setup({ card: { ...LIVE, subOn: 'testers', billChannelKey: BILL_CHANNEL } });
   assert.deepEqual(ok(await tl.call('mDj', 'info')).card.sub, HIDDEN_SUB);
-  assert.deepEqual(ok(await tl.call('mKg', 'info')).card.sub, { show: true, canPay: true, channelKey: BILL_CHANNEL, agreeVer: 'sub-1', months: [1] });
+  assert.deepEqual(ok(await tl.call('mKg', 'info')).card.sub, { show: true, canPay: true, channelKey: BILL_CHANNEL, agreeVer: 'sub-2', months: [1] });
   // card 의 다른 칸(카드 1회)은 그대로
   const c = ok(await s.call('mKg', 'info')).card;
   assert.deepEqual({ ...c, sub: undefined }, { show: true, canPay: true, mode: 'test', storeId: STORE, channelKey: CHANNEL, sub: undefined });
@@ -202,14 +202,33 @@ test('info card.sub: subOn off(설정에 없음) → 아무도 못 봄 · tester
 
 test('info card.sub: subOn all + mode test → 모두 show · 결제는 심사 계정·운영자만 · live 면 모두 · 채널 키·상점 아이디 없으면 결제 못 함', async () => {
   const s = setup({ card: SUB_CARD });
-  assert.deepEqual(ok(await s.call('mDj', 'info')).card.sub, { show: true, canPay: false, channelKey: BILL_CHANNEL, agreeVer: 'sub-1', months: [1] });
-  for (const who of ['mKg', 'mOp']) assert.deepEqual(ok(await s.call(who, 'info')).card.sub, { show: true, canPay: true, channelKey: BILL_CHANNEL, agreeVer: 'sub-1', months: [1] }, who);
+  assert.deepEqual(ok(await s.call('mDj', 'info')).card.sub, { show: true, canPay: false, channelKey: BILL_CHANNEL, agreeVer: 'sub-2', months: [1] });
+  for (const who of ['mKg', 'mOp']) assert.deepEqual(ok(await s.call(who, 'info')).card.sub, { show: true, canPay: true, channelKey: BILL_CHANNEL, agreeVer: 'sub-2', months: [1] }, who);
   const live = setup({ card: SUB_LIVE });
-  for (const who of ['mDj', 'mEtc', 'mKg']) assert.deepEqual(ok(await live.call(who, 'info')).card.sub, { show: true, canPay: true, channelKey: BILL_CHANNEL, agreeVer: 'sub-1', months: [1] }, who);
+  for (const who of ['mDj', 'mEtc', 'mKg']) assert.deepEqual(ok(await live.call(who, 'info')).card.sub, { show: true, canPay: true, channelKey: BILL_CHANNEL, agreeVer: 'sub-2', months: [1] }, who);
   const noKey = setup({ card: { ...SUB_LIVE, billChannelKey: '' } });
-  assert.deepEqual(ok(await noKey.call('mOp', 'info')).card.sub, { show: true, canPay: false, channelKey: '', agreeVer: 'sub-1', months: [1] });
+  assert.deepEqual(ok(await noKey.call('mOp', 'info')).card.sub, { show: true, canPay: false, channelKey: '', agreeVer: 'sub-2', months: [1] });
   const noStore = setup({ card: SUB_LIVE, env: { PORTONE_STORE_ID: '' } });
   assert.equal(ok(await noStore.call('mOp', 'info')).card.sub.canPay, false);
+  // v23(2026-12-11 KG 2단계 검토 막음 2): 비밀 값 SUB_DATA_KEY 가 없으면(빈 글·빈칸만이어도) 결제 못 함 — 카드 등록 뒤 빌링키를 잠그지 못하는 503 을 미리 막음
+  for (const key of ['', '   ']) {
+    const noData = setup({ card: SUB_LIVE, env: { SUB_DATA_KEY: key } });
+    for (const who of ['mDj', 'mKg', 'mOp']) assert.deepEqual(ok(await noData.call(who, 'info')).card.sub, { show: true, canPay: false, channelKey: BILL_CHANNEL, agreeVer: 'sub-2', months: [1] }, JSON.stringify(key) + who);
+  }
+  // 정기결제 채널 키 = 카드 1회 채널 키(일반결제 MID 로 정기결제가 나갈 뻔한 설정)면 결제 못 함 · 카드 1회는 그대로
+  const same = setup({ card: { ...SUB_LIVE, billChannelKey: CHANNEL } });
+  for (const who of ['mDj', 'mOp']) {
+    const c = ok(await same.call(who, 'info')).card;
+    assert.deepEqual(c.sub, { show: true, canPay: false, channelKey: CHANNEL, agreeVer: 'sub-2', months: [1] }, who);
+    assert.equal(c.canPay, true, who);
+  }
+  // sub-start 도 같은 판정(403 · 구독 줄·신청 없음)
+  for (const s2 of [setup({ card: SUB_LIVE, env: { SUB_DATA_KEY: '' } }), same]) {
+    const r = await s2.call('mDj', 'sub-start', { plan: 'munchkin', months: 1, start: 'pay', agree: true, agreeVer: 'sub-2' });
+    assert.equal(r.status, 403);
+    assert.equal(s2.T.bj_subs.length, 0);
+    assert.equal(s2.T.bj_orders.length, 0);
+  }
   // 로그인 안 한 방문자의 가격 화면(prices)은 카드 1회 칸만(그대로)
   const p = ok(await live.call(null, 'prices'));
   assert.equal(p.card.sub, undefined);
@@ -333,7 +352,7 @@ test('health: v 8 · sub true(그 밖의 표시는 그대로 — 2026-12-07 main
   const s = setup();
   const h = await s.get('health');
   assert.equal(h.status, 200);
-  assert.equal(h.body.v, 9);
+  assert.equal(h.body.v, 10);   // v23(2026-12-11 KG 2단계) 9 → 10
   assert.equal(h.body.sub, true);
   for (const k of ['year', 'addon', 'push', 'newAlbum', 'albumGate', 'munchkinPass', 'card', 'receipt', 'amb', 'opMsg', 'opMsgAll']) assert.equal(h.body[k], true, k);
   assert.equal(PAID_FROM, K('2027-01-01T00:00'));

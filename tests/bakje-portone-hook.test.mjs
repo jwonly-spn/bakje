@@ -436,7 +436,7 @@ test('빌링키 지워짐: 포트원에 다시 물어 DELETED 면 active·failin
   assert.equal(a.customer, null);
   assert.equal(a.cycle, 1);
   assert.equal(a.key_hash, sha(keys[0].billingKey), '해시는 남김(같은 키로 다시 켜기 막음은 key_gone 으로 풀림)');
-  assert.deepEqual(said(s, KEY_GONE_HEAD), [`${KEY_GONE_HEAD}\n밤톨\n먼치킨 PLUS (봇) 이용권 1개월 자동 갱신`]);
+  assert.deepEqual(said(s, KEY_GONE_HEAD), [`${KEY_GONE_HEAD}\n밤톨\n먼치킨 PLUS (봇) 이용권 1개월 정기결제`]);
   assert.equal(keyGets(s).filter((c) => c.url.endsWith(encodeURIComponent(keys[0].billingKey))).length, 1, '이미 정리한 키는 포트원에 다시 묻지 않음');
   assert.equal(deletes(s).length, 0, '이미 지워진 키 — 우리가 지우지 않음');
   assert.equal(entOf(s, 'mDj', 'munchkin'), END, '이용 기간 그대로');
@@ -446,7 +446,7 @@ test('빌링키 지워짐: 포트원에 다시 물어 DELETED 면 active·failin
   assert.equal(subOf(s, 'sfailing0001').state, 'stopped');
   assert.equal(subOf(s, 'sfailing0001').last_error, 'key');
   assert.equal(subOf(s, 'sfailing0001').key_gone, true);
-  assert.deepEqual(said(s, KEY_GONE_HEAD)[1], `${KEY_GONE_HEAD}\n심사\n먼치킨 PLUS (봇) 이용권 1개월 자동 갱신`);
+  assert.deepEqual(said(s, KEY_GONE_HEAD)[1], `${KEY_GONE_HEAD}\n심사\n먼치킨 PLUS (봇) 이용권 1개월 정기결제`);
   // 결제할 때(1/28 10:00) → 멈춘 둘은 결제 없음 · 남은 하나만 · ④ 는 지울 것 없음
   s.setNow(NOW);
   assert.deepEqual(await run(s), { ...ZERO, charged: 1 });
@@ -793,7 +793,7 @@ test('늦은 결제 (가): 첫 결제 P3(하루 넘게 결제 없음 → cancele
 test('늦은 결제 (나): ready 구독의 첫 결제 답·조회가 끊겨 pending 인 채 DJ 가 끔 → Transaction.Paid → 신청 paid · 기간 늘어남 · 구독은 canceled 그대로(회차만 1 — M2) · 결제 0번 더', async () => {
   const ON = K('2026-11-30T12:00');
   const s = setup({ now: ON, card: SUB_LIVE });
-  const r = ok(await s.call('mDj', 'sub-start', { agree: true, agreeVer: 'sub-1', start: 'pay', plan: 'munchkin', months: 1 }));
+  const r = ok(await s.call('mDj', 'sub-start', { agree: true, agreeVer: 'sub-2', start: 'pay', plan: 'munchkin', months: 1 }));
   const k = billingKey({ issueId: r.issue.issueId, customer: { id: 'mDj', name: PAYER.name, phoneNumber: PAYER.phone, email: PAYER.email } });
   s.net.keys[k.billingKey] = k;
   s.net.chargeWith(() => { s.net.setDown(true); return 'LOST_PAID'; });

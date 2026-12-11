@@ -25,7 +25,7 @@ test('health: v 8 · card true · receipt true · sub true', async () => {
   const res = await s.handler(new Request(URL_FN + '/health'));
   const j = await res.json();
   assert.equal(res.status, 200);
-  assert.equal(j.v, 9);
+  assert.equal(j.v, 10);   // v23(2026-12-11 KG 2단계) 9 → 10
   assert.equal(j.card, true);
   assert.equal(j.receipt, true);
   assert.equal(j.amb, true);
@@ -36,7 +36,7 @@ test('health: v 8 · card true · receipt true · sub true', async () => {
 test('⑨ info.card(변경 4): 테스트 모드면 모두 show · 결제(canPay)는 심사 계정·운영자만 · 다른 회원 card-start 403', async () => {
   const s = setup();
   const dj = ok(await s.call('mDj', 'info'));
-  assert.deepEqual(dj.card, { show: true, canPay: false, mode: 'test', storeId: STORE, channelKey: CHANNEL, sub: { show: false, canPay: false, channelKey: '', agreeVer: 'sub-1', months: [1] } });
+  assert.deepEqual(dj.card, { show: true, canPay: false, mode: 'test', storeId: STORE, channelKey: CHANNEL, sub: { show: false, canPay: false, channelKey: '', agreeVer: 'sub-2', months: [1] } });
   const r = await s.call('mDj', 'card-start', { plan: 'munchkin', months: 1 });
   assert.equal(r.status, 403);
   assert.equal(r.body.ok, false);
@@ -44,13 +44,13 @@ test('⑨ info.card(변경 4): 테스트 모드면 모두 show · 결제(canPay)
   assert.equal(s.T.bj_orders.length, 0);
   for (const who of ['mKg', 'mOp']) {
     const i = ok(await s.call(who, 'info'));
-    assert.deepEqual(i.card, { show: true, canPay: true, mode: 'test', storeId: STORE, channelKey: CHANNEL, sub: { show: false, canPay: false, channelKey: '', agreeVer: 'sub-1', months: [1] } }, who);
+    assert.deepEqual(i.card, { show: true, canPay: true, mode: 'test', storeId: STORE, channelKey: CHANNEL, sub: { show: false, canPay: false, channelKey: '', agreeVer: 'sub-2', months: [1] } }, who);
     assert.ok(!JSON.stringify(i).includes(SECRET), '비밀 값이 답에 나오면 안 돼요');
   }
 });
 
 test('⑨ card 설정: off·설정 없음 → 아무도 못 봄(키 빈 글) · 채널 키·상점 아이디 없으면 결제 못 함 · live 면 모두 결제', async () => {
-  const hidden = { show: false, canPay: false, mode: 'test', storeId: '', channelKey: '', sub: { show: false, canPay: false, channelKey: '', agreeVer: 'sub-1', months: [1] } };
+  const hidden = { show: false, canPay: false, mode: 'test', storeId: '', channelKey: '', sub: { show: false, canPay: false, channelKey: '', agreeVer: 'sub-2', months: [1] } };
   for (const opt of [{ card: { ...CARD, on: 'off' } }, { card: null }]) {
     const s = setup(opt);
     for (const who of ['mDj', 'mKg', 'mOp']) assert.deepEqual(ok(await s.call(who, 'info')).card, hidden, JSON.stringify(opt) + who);
@@ -66,7 +66,7 @@ test('⑨ card 설정: off·설정 없음 → 아무도 못 봄(키 빈 글) · 
     assert.equal((await s.call('mKg', 'card-start', { plan: 'munchkin', months: 1 })).status, 403);
   }
   const live = setup({ card: LIVE });
-  for (const who of ['mDj', 'mKg', 'mEtc']) assert.deepEqual(ok(await live.call(who, 'info')).card, { show: true, canPay: true, mode: 'live', storeId: STORE, channelKey: CHANNEL, sub: { show: false, canPay: false, channelKey: '', agreeVer: 'sub-1', months: [1] } });
+  for (const who of ['mDj', 'mKg', 'mEtc']) assert.deepEqual(ok(await live.call(who, 'info')).card, { show: true, canPay: true, mode: 'live', storeId: STORE, channelKey: CHANNEL, sub: { show: false, canPay: false, channelKey: '', agreeVer: 'sub-2', months: [1] } });
   // 모르는 이용권·기간은 order 와 같이 400
   assert.equal((await live.call('mDj', 'card-start', { plan: 'gold', months: 1 })).status, 400);
   assert.equal((await live.call('mDj', 'card-start', { plan: 'album', months: 2 })).status, 400);
@@ -1007,7 +1007,7 @@ test('health: amb true', async () => {
   const s = setup();
   const j = await (await s.handler(new Request(URL_FN + '/health'))).json();
   assert.equal(j.amb, true);
-  assert.equal(j.v, 9);
+  assert.equal(j.v, 10);   // v23(2026-12-11 KG 2단계) 9 → 10
 });
 
 test('엠베서더: munchkin-pass 가 운영자처럼 늘 있음(2100-12-31 · bundle · ambassador) — 이용권 줄은 만들지 않음 · 풀면 다음 물음부터 원래대로', async () => {
