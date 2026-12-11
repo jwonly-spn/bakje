@@ -7,7 +7,7 @@
 //   기기마다 1분 40번(fp_hit 'bjpk:'). 판의 비밀 자리(layout)는 받지도 쓰지도 않는다 — 열린 칸 결과만.
 //   → 공개 버킷 bakje 의 snap/<앨범>/pick.json 을 새로 쓴다(서버가 updatedAt 을 넣는다, cacheControl 2초). state 'off' 면 그 파일을 지운다.
 //   보기만 앨범(readonly·결제 끝남)에는 실시간 판을 두지 않는다(있던 파일도 지우고 403).
-//  GET health → {ok, v:1}
+//  GET health → {ok, v:2}
 // 사이트(docs/app.js)는 pick.json 을 받아 프로필 아래·탭 위에 "지금 뽑기판" 카드를 그린다(LIVE 3초마다, 끝난 판·없을 때 1분마다).
 // 표·한도는 bakje 와 같은 것(fp_hit·junlive_access_nonces·junlive_devices·bj_bots·bj_albums) — 새 표 없음.
 // 시험: tests/bakje-pick.test.mjs 가 아래 "시험이 따로 읽는 곳"만 잘라 가짜 DB 로 돌린다(그 사이에는 Deno·바깥 모듈을 쓰지 않는다).
@@ -15,7 +15,7 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
 // ==== 시험이 따로 읽는 곳 시작 ====
-const VERSION = 1, BUCKET = 'bakje', BOT_PREFIX = 'JUN-LIVE-BAKJE/1', ACTION = 'pick-live';
+const VERSION = 2, BUCKET = 'bakje', BOT_PREFIX = 'JUN-LIVE-BAKJE/1', ACTION = 'pick-live';
 const ALBUM_RE = /^[a-z][a-z0-9-]{1,30}$/, NONCE = /^[-_A-Za-z0-9]{32}$/;
 const BOARD_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;   // 봇의 판 번호(모양은 봇이 정한다 — 주소에 쓰지 않으니 넉넉히)
 const STATES = new Set(['live', 'done', 'off']);
@@ -123,19 +123,27 @@ function makeHandler(db: any, clock: () => number = Date.now) {
   }
   const hit = async (key: string, seconds: number, max: number) => Boolean(await q(db.rpc('fp_hit', { p_key: key, p_seconds: seconds, p_max: max })));
   const storage = () => db.storage.from(BUCKET);
-  const albumCache = new Map<string, { at: number; row: any }>();
+  // 앨범 줄 1분 기억. 먼치킨 엠베서더(2026-11-28 — bakje albumRow 와 같음): 주인 중 엠베서더가 있으면 결제 끝나는 날이 지나도 검사하지 않는다(DB 값은 그대로)
+  //  v2(합침 고침 라운드 1 — 1/1 미리 해 보기 ③-8, bakje v10 과 같음): 끝난 것으로 판단할 때마다 기억과 상관없이 엠베서더를 본다(답은 그 기억 자리에 같은 1분)
+  //   — 끝나기 직전에 기억한 엠베서더 앨범이 0시 뒤 최대 1분 막히던 것. 기억한 줄은 바꾸지 않고 엠베서더면 paid_until 만 비운 사본을 준다.
+  const albumCache = new Map<string, { at: number; row: any; amb?: boolean }>();
   async function albumRow(id: string, now: number) {
-    const c = albumCache.get(id);
-    if (c && now - c.at < 60000) return c.row;
-    const row: any = await q(db.from('bj_albums').select('id,name,state,paid_until').eq('id', id).maybeSingle());
-    // 먼치킨 엠베서더(2026-11-28 — bakje albumRow 와 같음): 주인 중 엠베서더가 있으면 결제 끝나는 날이 지나도 검사하지 않는다(DB 값은 그대로)
-    if (row?.paid_until && Number(row.paid_until) < now) {
-      const own: any[] = await q(db.from('bj_album_owners').select('member').eq('album', id));
-      const amb: any[] = own.length ? await q(db.from('bj_ambassadors').select('member').in('member', own.map((o) => o.member)).limit(1)) : [];
-      if (amb.length) row.paid_until = null;
+    let c = albumCache.get(id);
+    if (!c || now - c.at >= 60000) {
+      const row: any = await q(db.from('bj_albums').select('id,name,state,paid_until').eq('id', id).maybeSingle());
+      if (!row) return row;
+      c = { at: now, row };
+      albumCache.set(id, c);
     }
-    if (row) albumCache.set(id, { at: now, row });
-    return row;
+    if (c.row.paid_until && Number(c.row.paid_until) < now) {
+      if (c.amb === undefined) {
+        const own: any[] = await q(db.from('bj_album_owners').select('member').eq('album', id));
+        const amb: any[] = own.length ? await q(db.from('bj_ambassadors').select('member').in('member', own.map((o) => o.member)).limit(1)) : [];
+        c.amb = amb.length > 0;
+      }
+      if (c.amb) return { ...c.row, paid_until: null };
+    }
+    return c.row;
   }
   const writable = (a: any) => a.state === 'active' && !(a.paid_until && Number(a.paid_until) < clock());
   async function readJson(req: Request) {

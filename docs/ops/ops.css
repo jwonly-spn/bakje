@@ -79,6 +79,13 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 /*  입금자명도 같은 모양(2026-11-28): 이름표 위 · 이름 아래 — 긴 이름이 글자 가운데서 끊기지 않게 */
 .payer .rc { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .payer .copy { white-space: nowrap; flex: none; }
+/* 자동 갱신(처리한 것 맨 위 — 2026-11-24 정기결제, 2026-12-07 합침): 설정의 "알림 받는 기기" 줄과 같은 모양, 단추는 그 아래 한 줄 */
+/*  (main 이 처리한 것 목록을 .card.slim 으로 바꾸며 .row-card 를 지웠어요 — 자동 갱신 줄의 오른쪽 칸만 그 모양을 씀) */
+.sub-row .right { text-align: right; display: grid; gap: 4px; justify-items: end; }
+.dev.sub-row { display: grid; grid-template-columns: 1fr auto; align-items: start; }
+.dev.sub-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.sub-btns { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.sub-sum.error { font-size: 13px; }
 
 /* 설정 */
 .group { background: var(--card); border-radius: 16px; padding: 14px; display: grid; gap: 10px; }

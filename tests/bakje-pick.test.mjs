@@ -96,7 +96,7 @@ test('health', async () => {
   const { handler } = setup();
   const r = await answer(await handler(new Request(URL_FN + '/health')));
   assert.equal(r.status, 200);
-  assert.deepEqual(r.body, { ok: true, v: 1, pick: true });
+  assert.deepEqual(r.body, { ok: true, v: 2, pick: true });
 });
 
 test('실시간 판을 snap/<앨범>/pick.json 에 쓴다 (서버가 updatedAt, 비밀 자리는 버림)', async () => {
@@ -238,4 +238,28 @@ test('몸이 너무 크면 413', async () => {
   const { handler } = setup();
   const r = await post(handler, JSON.stringify({ action: 'pick-live', pad: 'x'.repeat(40000) }));
   assert.equal(r.status, 413);
+});
+
+test('엠베서더 앨범 1분 기억(v2 — 합침 고침 라운드 1 · 1/1 미리 해 보기 ③-8): 끝나기 직전에 기억한 앨범이 끝난 뒤에도 그 1분 안에 엠베서더면 올림 · 아니면 403', async () => {
+  const T0 = Date.parse('2026-12-31T23:59:30+09:00'), END = Date.parse('2027-01-01T00:00:00+09:00');
+  const album = { id: 'dodam', name: '도담 추억앨범', state: 'active', paid_until: END - 1000 };   // 12/31 23:59:59 끝(엠베서더 앨범 FREE_END)
+  const owners = { o1: { album: 'dodam', member: 'mAmb' } };
+  for (const [ambs, want] of [[{ a1: { member: 'mAmb', since: 1 } }, 200], [{ a1: { member: 'mOther', since: 1 } }, 403]]) {
+    const { dev, db } = setup({ album: { ...album }, owners, ambs });
+    let now = T0;
+    const handler = makeHandler(db, () => now);
+    assert.equal((await post(handler, sign(dev, 'pick-live', board(), { timestamp: now }))).status, 200, '끝나기 전(기억함)');
+    now = END + 20000;   // 0시 20초 — 같은 1분 기억 안
+    const r = await answer(await post(handler, sign(dev, 'pick-live', board(), { timestamp: now })));
+    assert.equal(r.status, want, JSON.stringify(ambs));
+    now = END + 90000;   // 기억이 끝난 뒤에도 같음
+    assert.equal((await post(handler, sign(dev, 'pick-live', board(), { timestamp: now }))).status, want);
+  }
+  // 기억한 줄 자체는 바꾸지 않음(엠베서더를 풀면 다음 기억부터 원래대로) — 같은 db 의 앨범 줄 paid_until 그대로
+  const row = { ...album };
+  const { dev, db } = setup({ album: row, owners, ambs: { a1: { member: 'mAmb', since: 1 } } });
+  const now = END + 1000;
+  const handler = makeHandler(db, () => now);
+  assert.equal((await post(handler, sign(dev, 'pick-live', board(), { timestamp: now }))).status, 200);
+  assert.equal(row.paid_until, END - 1000);
 });

@@ -69,12 +69,15 @@ test('방송이 끝나면 지움: bj_letters_due(방송 중 표시 10분 없음)
   assert.doesNotMatch(mig + cron, /7일/);
 });
 
-test('schema.sql 끝 구역에도 같은 내용이 있고 끝은 notify', () => {
+test('schema.sql 편지함 구역에도 같은 내용이 있고 그 구역 끝은 notify', () => {
   const at = schema.indexOf('bakje_letters (2026-12-09)');
   assert.ok(at > 0, 'schema.sql 에 편지함 구역이 없어요');
-  const tail = schema.slice(at);
+  // 편지함 구역 = 그 머리부터 다음 구역(편지함이 아닌 '-- 2026-…' 머리) 앞까지 — 2026-12-11 합침: 뒤에 정기결제 구역(bakje_subs·bakje_gift·bakje_subs_monthly)이 붙음
+  const rest = schema.slice(at);
+  const next = rest.search(/\n-- \d{4}-\d{2}-\d{2} (?!bakje_letters)[a-z_]+:/);
+  const tail = next < 0 ? rest : rest.slice(0, next);
   assert.match(tail, /bj_letters_box/);
   assert.match(tail, /bj_letter_blocks/);
   assert.match(tail, /bj_album_live/); assert.match(tail, /bj_letters_due/);
-  assert.match(schema.trimEnd(), /notify pgrst, 'reload schema';$/);
+  assert.match(tail.trimEnd(), /notify pgrst, 'reload schema';$/);
 });
