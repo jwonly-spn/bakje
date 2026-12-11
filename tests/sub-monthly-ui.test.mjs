@@ -99,6 +99,9 @@ test('동의 글 판 sub-2(2026-12-11 검토 A): 결제하며 시작(pay) → �
   assert.match(c, /'이용 기간: ', h\('b', \{ text: subPeriodText\(q, BILL\.info\?\.ents\) \}\)/);
   assert.match(c, /'그 뒤로는 이용 기간이 끝나기 3일 전에 이 카드로 ', h\('b', \{ text: wonText\(q\.amount\) \}\), '을 1개월\(30일\)마다 자동 결제해요\.'/);
   assert.match(c, /h\('li', \{ text: '지금은 결제하지 않아요\.' \}\)/);
+  // key 인데 다음 결제가 1시간 안(이용 기간 3일 안 — 서버가 "지금"으로 잡음)이면 "곧바로(10분 안에) 결제돼요"(재검토 중간 1)
+  assert.match(c, /const payNow = q\.nextAt - serverNow\(\) < 3600000;/);
+  assert.match(c, /payNow \? h\('li', null, '카드를 등록하면 곧바로\(10분 안에\) ', h\('b', \{ text: wonText\(q\.amount\) \}\), '이 결제돼요\.'\) : h\('li', \{ text: '지금은 결제하지 않아요\.' \}\)/);
   // sub-quote 답의 end·start·plan 을 담음
   assert.match(app, /SUB\.q\[k\] = \{ amount: r\.amount, nextAt: r\.nextAt, end: r\.end, soon: r\.soon === true, start: body\.start, plan: body\.plan \};/);
   // 이용 기간 셈: 서버 quoteEnd(제품마다 max(지금, 끝, 1/1) + 30일) 와 같게 — 지어낸 값으로 돌려 봄

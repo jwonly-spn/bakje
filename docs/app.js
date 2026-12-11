@@ -1844,8 +1844,10 @@ function subConsent(q) {
     h('li', null, '이용 기간: ', h('b', { text: subPeriodText(q, BILL.info?.ents) })),
     h('li', null, '그 뒤로는 이용 기간이 끝나기 3일 전에 이 카드로 ', h('b', { text: wonText(q.amount) }), '을 1개월(30일)마다 자동 결제해요.'),
     next, ...tail);
+  // key 인데 이용 기간이 3일 안으로 남았으면 서버가 다음 결제를 "지금"으로 잡아 예약 작업(10분마다)이 곧 결제한다(재검토 중간 1)
+  const payNow = q.nextAt - serverNow() < 3600000;
   return h('ul', { class: 'sub-consent' },
-    h('li', { text: '지금은 결제하지 않아요.' }),
+    payNow ? h('li', null, '카드를 등록하면 곧바로(10분 안에) ', h('b', { text: wonText(q.amount) }), '이 결제돼요.') : h('li', { text: '지금은 결제하지 않아요.' }),
     h('li', null, '정기결제를 시작하면 이용 기간이 끝나기 3일 전에 이 카드로 ', h('b', { text: wonText(q.amount) }), '을 1개월(30일)마다 저절로 결제해요.'),
     next, ...tail);
 }
