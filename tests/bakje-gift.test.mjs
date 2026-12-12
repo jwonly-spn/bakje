@@ -85,6 +85,11 @@ test('ops-gift: 막힌 계정·없는 회원·기간·key 가 틀리면 400 — 
     [{ member: 'mNobody' }, '회원을 찾을 수 없어요(탈퇴했을 수 있어요).'],
     [{ member: '' }, '회원을 찾을 수 없어요(탈퇴했을 수 있어요).'],
     [{ months: 3 }, '기간을 골라 주세요.'],
+    [{ days: 3 }, '기간을 골라 주세요.'],
+    [{ days: '7x' }, '기간을 골라 주세요.'],
+    [{ days: '7' }, '기간을 골라 주세요.'],
+    [{ days: 7, months: 3 }, '기간을 골라 주세요.'],
+    [{ months: 0 }, '기간을 골라 주세요.'],
     [{ months: '1x' }, '기간을 골라 주세요.'],
     [{ key: 'short' }, '선물 번호가 올바르지 않아요. 창을 닫고 다시 해 주세요.'],
     [{ key: 'GIFTKEY0001' }, '선물 번호가 올바르지 않아요. 창을 닫고 다시 해 주세요.'],
@@ -174,4 +179,27 @@ test('고침 라운드 2: 1년치를 산 DJ 에게 1개월 선물 → 추억앨�
   ok(await g.call('mOp', 'ops-gift', { member: 'mDj', months: 12, key: KEY2 }));
   const a3 = ok(await g.call('mDj', 'info')).addons['add-album'];
   assert.equal(a3.yearly, false);
+});
+
+test('ops-gift v27(친구 초대 이벤트): 7일·2개월 — 1/1 전이면 1/1 부터 · 1/1 뒤엔 남은 끝에 이어 붙음 · 7일 줄은 months 0 + until_to · 같은 key 두 번 = 한 번', async () => {
+  const s = setup({ now: BEFORE_DEC });
+  const r = ok(await gift(s, 'mOp', { months: undefined, days: 7 }));
+  assert.equal(r.until, PAID_FROM + 7 * DAY);
+  const o = gifts(s)[0];
+  assert.equal(o.months, 0);
+  assert.equal(o.until_to, PAID_FROM + 7 * DAY);
+  assert.equal(o.pay, 'gift');
+  assert.equal(o.amount, 0);
+  const again = ok(await gift(s, 'mOp', { months: undefined, days: 7 }));
+  assert.equal(again.again, true);
+  assert.equal(until(s), PAID_FROM + 7 * DAY, '두 번 눌러도 7일 한 번');
+  const two = ok(await gift(s, 'mOp', { months: 2, key: KEY2 }));
+  assert.equal(two.until, PAID_FROM + 7 * DAY + 60 * DAY, '7일 끝에 2개월(60일) 이어 붙음');
+  const t = setup({ now: AFTER_JAN, ents: [{ member: 'mDj', product: 'munchkin', until: AFTER_JAN + 5 * DAY }] });
+  const w = ok(await gift(t, 'mOp', { months: undefined, days: 7 }));
+  assert.equal(w.until, AFTER_JAN + 12 * DAY, '남은 5일 + 7일');
+  const u = setup({ now: AFTER_JAN, ents: [{ member: 'mDj', product: 'munchkin', until: AFTER_JAN - 3 * DAY }] });
+  assert.equal(ok(await gift(u, 'mOp', { months: 2 })).until, AFTER_JAN + 60 * DAY, '끝난 이용권이면 지금부터 2개월');
+  const info = ok(await s.call('mDj', 'info'));
+  assert.equal(info.orders.find((x) => x.id === o.id).until_to, PAID_FROM + 7 * DAY, '내 신청에 끝나는 때가 보임');
 });

@@ -329,9 +329,9 @@
           if (m.state === 'banned') return reply({ ok: false, error: '이용이 막힌 계정에는 선물할 수 없어요.' }, 400);
           const had = ops.recent.find((o) => o.id === 'o' + b.key);
           if (had) return reply({ ok: true, order: had, until: m.ents.munchkin, member: m, again: true });
-          const until = Math.max(Date.now(), m.ents.munchkin || 0, Date.parse('2027-01-01T00:00:00+09:00')) + (Number(b.months) === 12 ? 360 : 30) * DAY;
+          const until = Math.max(Date.now(), m.ents.munchkin || 0, Date.parse('2027-01-01T00:00:00+09:00')) + (b.days ? Number(b.days) : Number(b.months) === 12 ? 360 : Number(b.months) * 30) * DAY;   // v27 7일·2개월
           m.ents = { ...m.ents, munchkin: until };
-          const o = opsOrder({ id: 'o' + b.key, nick: m.nick, months: Number(b.months), amount: 0, pay: 'gift', payAt: null, done: Date.now(), note: String(b.note || '') });
+          const o = opsOrder({ id: 'o' + b.key, nick: m.nick, months: b.days ? 0 : Number(b.months), until_to: b.days ? until : null, amount: 0, pay: 'gift', payAt: null, done: Date.now(), note: String(b.note || '') });
           ops.recent.unshift(o); save();
           return reply({ ok: true, order: o, until, member: m });
         }

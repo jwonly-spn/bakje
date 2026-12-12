@@ -494,7 +494,7 @@ function memberCard(m) {
     !m.admin && m.state !== 'banned' ? h('div', { class: 'card-btns one' }, h('button', { class: 'btn', type: 'button', disabled: !!acting, 'aria-label': `${mNick(m)}님에게 이용권 선물하기`,
       text: busy && acting.kind === 'gift' ? '선물하는 중…' : '🎁 이용권 선물', onclick: () => giveGift(m) })) : null);
 }
-// 이용권 선물(합침 고침 라운드 1 — 1/1 미리 해 보기 ③-3 · 시즌 2 1등 등, bakje-billing ops-gift): 먼치킨 이용권만 · 1개월/1년 · 메모 한 줄(운영자만 봄)
+// 이용권 선물(합침 고침 라운드 1 — 1/1 미리 해 보기 ③-3 · 시즌 2 1등 등, bakje-billing ops-gift): 먼치킨 이용권만 · 7일/1개월/2개월/1년 · 메모 한 줄(운영자만 봄)
 //  돈 없이 바로 늘어나요(1월 1일 전이면 1월 1일부터 셈 — 계좌이체 확인과 같음). 회원의 내 신청·처리한 것에 "🎁 선물".
 //  선물 번호(key 11자)는 그 회원에게 처음 창을 열 때 만들어 성공할 때까지 같은 값 — 답이 끊겨 다시 눌러도 선물은 한 번(서버 again).
 //  서버가 4xx 로 거절하면(아무것도 안 생김) 번호를 버리고 다음에 새로 만든다.
@@ -505,13 +505,14 @@ async function giveGift(m) {
   const nick = mNick(m);
   const got = await ask({ title: `${nick}님에게 이용권을 선물할까요?`, ok: '선물하기',
     lines: ['먼치킨 이용권을 돈 없이 바로 늘려요. 1월 1일 전에 주면 1월 1일부터 세요.', '회원의 내 신청에 "🎁 선물"로 보여요.'],
-    choice: { key: 'months', label: '먼치킨 이용권 기간', options: [['1', '1개월'], ['12', '1년']], value: '1' },
+    choice: { key: 'months', label: '먼치킨 이용권 기간', options: [['d7', '7일'], ['1', '1개월'], ['2', '2개월'], ['12', '1년']], value: '1' },
     input: '메모(운영자만 봐요, 비워도 돼요)' });
   if (got == null) return;
   acting = { id: m.id, kind: 'gift' };
   render();
   try {
-    const j = await bill('ops-gift', { member: m.id, months: Number(got.months), key: giftKey(m.id), ...(got.value ? { note: got.value } : {}) });
+    const span = got.months === 'd7' ? { days: 7 } : { months: Number(got.months) };   // 7일·2개월 — 12/13 친구 초대 이벤트(서버 v27)
+    const j = await bill('ops-gift', { member: m.id, ...span, key: giftKey(m.id), ...(got.value ? { note: got.value } : {}) });
     giftKeys.delete(m.id);
     const i = S.members.findIndex((x) => x.id === m.id);
     if (i >= 0 && j.member) S.members[i] = j.member;

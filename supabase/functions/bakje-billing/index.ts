@@ -81,7 +81,7 @@
 //     · 예약 작업이 결제할 차례의 구독 회원이 엠베서더면 결제하지 않고 끔(canceled + dropKey · 운영자 알림 한 번 · 시도 수 그대로 — renewLocked ②-2)
 //     · 고침 라운드 1(검토 7): sub-key 처음 등록도 엠베서더면 결제 없이 끔(400 · 키 지움) · 엠베서더라 끈 구독은 last_error 'amb'(화면 "엠베서더라서 자동 갱신을 껐어요")
 //       · munchkin-pass 는 엠베서더에게 renew 를 싣지 않음 · amb-album·ops-amb 앨범 열기는 결제 없는 자동 갱신 첫 회차(새 앨범) 신청을 정리하고 연다(돈이 들어온 것이면 409 + 알림)
-//  ⑧ 이용권 선물(합침 고침 라운드 1 — 1월 1일 미리 해 보기 ③-3 · 시즌 2 1등 상): 운영자 ops-gift {member, months 1|12, note?, key} → 먼치킨 이용권만 ·
+//  ⑧ 이용권 선물(합침 고침 라운드 1 — 1월 1일 미리 해 보기 ③-3 · 시즌 2 1등 상): 운영자 ops-gift {member, months 1|2|12 또는 days 7(v27), note?, key} → 먼치킨 이용권만 ·
 //     금액 0 · pay 'gift' 신청 줄(바로 paid) + grantOrder(1/1 전이면 1/1 부터) · 같은 key 두 번이면 한 번 · 막힌·없는 회원 400. 표: 마이그레이션 20261207_bakje_gift(pay 'gift').
 //  ⑨ 입금 확인 전 임시 이용권(고침 라운드 1 D — 사용자 12/6 밤): 1/1 뒤 munchkin-pass 가 "입금했어요" 한 먼치킨 계좌이체 신청의 가장 이른 sent + 48시간까지 active(temp·tempUntil)
 //     · info.tempUntil(화면 한 줄) · 한 사람당 한 번(sent 찍힌 거절·취소 신청이 있으면 없음) · 운영자·엠베서더·추억앨범은 그대로 — tempPassOf
@@ -2236,15 +2236,20 @@ async function handle(req: Request, now: number) {
     //  · 막힌 계정·탈퇴(회원 없음) → 400 · 확인할 것(pay bank)·현금영수증·카드 확인·예약 작업 다시 늘리기(pay card)에 안 섞임 · 메모는 운영자 답(opsOut)에만
     case 'ops-gift': {
       const id = typeof b.member === 'string' ? b.member : '';
-      const months = Number(b.months);
-      if (months !== 1 && months !== 12) throw fail(400, '기간을 골라 주세요.');
+      // v27(12/13 친구 초대 이벤트 — 지원 님 "선물에 7일 2개월 을 더하는 서버고침도 해"): 개월 1·2·12 또는 days 7.
+      //  7일은 개월로 못 적어 신청 줄을 "추가"처럼 months 0 + until_to(끝나는 때)로 넣는다 — 화면들은 "YYYY-MM-DD까지"로 보여 주고, grantOrder 는 max(남은 끝, until_to).
+      const byDays = b.days != null, days = byDays && typeof b.days === 'number' ? b.days : 0;   // 숫자 7 만(검토 낮음 B)
+      const months = byDays ? 0 : Number(b.months);
+      if (byDays ? (days !== 7 || b.months != null) : (months !== 1 && months !== 2 && months !== 12)) throw fail(400, '기간을 골라 주세요.');   // 날 수와 개월을 같이 보내면 거절(검토 낮음 A)
       const key = typeof b.key === 'string' && /^[a-z0-9]{11}$/.test(b.key) ? b.key : '';
       if (!key) throw fail(400, '선물 번호가 올바르지 않아요. 창을 닫고 다시 해 주세요.');
       const who: any = id ? await q(db.from('bj_members').select('id,nickname,state').eq('id', id).maybeSingle()) : null;
       if (!who) throw fail(400, '회원을 찾을 수 없어요(탈퇴했을 수 있어요).');
       if (who.state === 'banned') throw fail(400, '이용이 막힌 계정에는 선물할 수 없어요.');
       const oid = 'o' + key;
-      const row = { id: oid, member: id, nick: who.nickname || '', plan: 'munchkin', months, amount: 0, payer: '', album: null, created: now, until_to: null,
+      // 날 수 선물의 끝나는 때: 지금·남은 끝·1월 1일 중 늦은 때부터 days 일(1월 1일 전이면 1월 1일부터 — 개월 선물과 같음)
+      const dayEnd = days ? Math.max(now, (await entsOf(id)).munchkin || 0, PAID_FROM) + days * DAY : null;
+      const row = { id: oid, member: id, nick: who.nickname || '', plan: 'munchkin', months, amount: 0, payer: '', album: null, created: now, until_to: dayEnd,
         state: 'paid', done: now, pay: 'gift', note: line(b.note, 100) };
       const put = await db.from('bj_orders').insert(row);
       let again = false;
@@ -2408,7 +2413,7 @@ function makeHandler(deps: { db: any; env: (k: string) => string | undefined; fe
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const route = new URL(req.url).pathname.replace(/^.*?\/bakje-billing\/?/, '').replace(/\/+$/, '');
     try {
-      if (req.method === 'GET' && route === 'health') return json(200, { ok: true, v: 10, year: true, addon: true, push: true, newAlbum: true, albumGate: true, munchkinPass: true, card: true, receipt: true, amb: true, opMsg: true, opMsgAll: true, sub: true, freeAlbum: true });
+      if (req.method === 'GET' && route === 'health') return json(200, { ok: true, v: 11, giftDays: true, year: true, addon: true, push: true, newAlbum: true, albumGate: true, munchkinPass: true, card: true, receipt: true, amb: true, opMsg: true, opMsgAll: true, sub: true, freeAlbum: true });
       // 예약 작업(pg_cron bj-renew — 과제 4): 열쇠가 없거나 다르면 401 {ok:false} · 답은 수만
       if (req.method === 'POST' && route === 'renew-run') {
         if (!(await renewKeyOk(req))) return await denied('renew', '열쇠');

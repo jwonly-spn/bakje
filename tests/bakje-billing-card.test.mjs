@@ -27,7 +27,7 @@ test('health: v 8 · card true · receipt true · sub true', async () => {
   const res = await s.handler(new Request(URL_FN + '/health'));
   const j = await res.json();
   assert.equal(res.status, 200);
-  assert.equal(j.v, 10);   // v23(2026-12-11 KG 2단계) 9 → 10
+  assert.equal(j.v, 11);   // v27(2026-12-13 선물 7일·2개월) 10 → 11
   assert.equal(j.card, true);
   assert.equal(j.receipt, true);
   assert.equal(j.amb, true);
@@ -1010,7 +1010,7 @@ test('health: amb true', async () => {
   const s = setup();
   const j = await (await s.handler(new Request(URL_FN + '/health'))).json();
   assert.equal(j.amb, true);
-  assert.equal(j.v, 10);   // v23(2026-12-11 KG 2단계) 9 → 10
+  assert.equal(j.v, 11);   // v27(2026-12-13 선물 7일·2개월) 10 → 11
 });
 
 test('엠베서더: munchkin-pass 가 운영자처럼 늘 있음(2100-12-31 · bundle · ambassador) — 이용권 줄은 만들지 않음 · 풀면 다음 물음부터 원래대로', async () => {
