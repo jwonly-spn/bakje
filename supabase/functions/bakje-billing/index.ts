@@ -83,6 +83,8 @@
 //       · munchkin-pass 는 엠베서더에게 renew 를 싣지 않음 · amb-album·ops-amb 앨범 열기는 결제 없는 자동 갱신 첫 회차(새 앨범) 신청을 정리하고 연다(돈이 들어온 것이면 409 + 알림)
 //  ⑧ 이용권 선물(합침 고침 라운드 1 — 1월 1일 미리 해 보기 ③-3 · 시즌 2 1등 상): 운영자 ops-gift {member, months 1|2|12 또는 days 7(v27), note?, key} → 먼치킨 이용권만 ·
 //     금액 0 · pay 'gift' 신청 줄(바로 paid) + grantOrder(1/1 전이면 1/1 부터) · 같은 key 두 번이면 한 번 · 막힌·없는 회원 400. 표: 마이그레이션 20261207_bakje_gift(pay 'gift').
+//     v28(12/13 친구 초대 이벤트 — 지원 님 "응 산 요금제에 맞춰서 고쳐"): 먼치킨 이용권만 → 산 요금제 그대로(giftPlanOf — PRO 면 봇 + 추억앨범 · PLUS 추억앨범만이면 추억앨범 ·
+//      PLUS 봇·산 적 없음은 봇) · 7일은 이용권마다 자기 끝에서 7일 · 답에 plan(늘린 요금제)·albumUntil(PRO) 더함
 //  ⑨ 입금 확인 전 임시 이용권(고침 라운드 1 D — 사용자 12/6 밤): 1/1 뒤 munchkin-pass 가 "입금했어요" 한 먼치킨 계좌이체 신청의 가장 이른 sent + 48시간까지 active(temp·tempUntil)
 //     · info.tempUntil(화면 한 줄) · 한 사람당 한 번(sent 찍힌 거절·취소 신청이 있으면 없음) · 운영자·엠베서더·추억앨범은 그대로 — tempPassOf
 //     · sent 는 처음 한 번만 찍는다(고침 라운드 2 — 검토 8 Important 1: 다시 보내면 sent 가 새로 찍혀 임시 이용권이 48시간씩 계속 늘던 것)
@@ -365,6 +367,23 @@ async function dropOldMsgs(now: number) {
 
 // 먼치킨 이용 기간이 생기는 신청(먼치킨만·먼치킨 + 추억앨범·먼치킨 추가)
 const MUNCHKIN_PLANS = ['munchkin', 'bundle', 'add-munchkin'];
+// 이용권 선물(ops-gift v28)이 늘릴 요금제 — 받는 사람이 산 요금제 그대로. munchkin-pass kind 와 같은 생각: 돈 내고 산 마지막 신청(선물 뺌 · 테스트 결제는 paid 가 아니라 빠짐) · 엠베서더는 PRO
+//  PRO(bundle)·PRO로 올리기(add-album·add-munchkin) → 'bundle'(봇 + 추억앨범 — 휴대폰 먼치킨은 두 이용권이 다 남아 있으면 PRO) · PLUS 추억앨범만(album) → 'album'
+//  · PLUS 봇(munchkin)·산 적 없음 → 'munchkin'(v27 까지와 같음)
+//  album = 늘릴 추억앨범: 지금도 가진 앨범 중 결제 끝나는 날(paid_until)이 있는 것만 — 마지막 신청의 앨범이 우선, 아니면 끝나는 날이 가장 늦은 것.
+//   paid_until 이 비어 있는 앨범(시범 — 검사 안 함)은 건드리지 않음(선물로 끝나는 날이 새로 생기지 않게). 없으면 null(추억앨범 이용권 기간만 늘림)
+const GIFT_DAYS = 7;
+async function giftPlanOf(member: string): Promise<{ plan: string; album: string | null }> {
+  const [last, amb, owns]: any = await Promise.all([
+    q(db.from('bj_orders').select('plan,album').eq('member', member).eq('state', 'paid').neq('pay', 'gift').order('done', { ascending: false }).limit(1)),
+    isAmb(member), ownsOf(member)]);
+  const o = last?.[0];
+  const plan = amb || (o && o.plan !== 'munchkin' && o.plan !== 'album') ? 'bundle' : o?.plan === 'album' ? 'album' : 'munchkin';
+  if (plan === 'munchkin' || !owns.length) return { plan, album: null };
+  const rows: any[] = await q(db.from('bj_albums').select('id,paid_until').in('id', owns));
+  const paid = rows.filter((a) => a.paid_until != null).sort((a, b) => Number(b.paid_until) - Number(a.paid_until));
+  return { plan, album: (paid.find((a) => a.id === o?.album) || paid[0])?.id ?? null };
+}
 // 입금 확인 전 임시 이용권(합침 고침 라운드 1 D — 사용자 12/6 밤 "나 추천대로"): 1/1(PAID_FROM) 뒤에만 · 먼치킨이 든 계좌이체 신청을 "입금했어요"(sent) 하고
 //  기다리는 중이면 그중 가장 이른 sent + 48시간까지 먼치킨(봇·송출)을 먼저 쓴다 → 그때(ms) · 없으면 0. 추억앨범(쓰기·이용권)은 건드리지 않는다.
 //  · 한 사람당 한 번: sent 가 찍힌 채 paid 가 아닌 끝난 계좌이체 신청(거절·취소)이 하나라도 있으면 0(입금 안 하고 눌렀다가 거절된 분은 다시 못 받음)
@@ -675,7 +694,9 @@ async function grantOrder(o: any, now: number, card = false) {
   // 일반: 지금(또는 남은 끝)부터 개월 수만큼 더함(plusMonths — 1년 = 달력 1년 · 1개월 = 30일) · 추가(months 0): 맞춘 끝나는 날(until_to)까지
   //  무료 기간(12월 31일까지)에 확인돼도 1월 1일부터 센다 — 먼치킨(v5)·추억앨범과 앨범 결제 끝나는 날 모두(변경-1123). 새 앨범은 바로 만들어져 그 전에도 쓴다
   const out: Record<string, number> = {};
-  const next = (cur: number) => (o.months ? plusMonths(Math.max(now, cur, PAID_FROM), Number(o.months)) : Math.max(cur, Number(o.until_to) || now));
+  //  선물 날 수(giftDays — v28 ops-gift 만 넣는 잠깐 값, 표에 없음): 이용권마다 자기 끝(지금·1월 1일 중 늦은 때)부터 그 날 수 — PRO 선물이 봇·추억앨범 끝이 달라도 각각 7일씩
+  const next = (cur: number) => (o.months ? plusMonths(Math.max(now, cur, PAID_FROM), Number(o.months))
+    : o.giftDays ? Math.max(now, cur, PAID_FROM) + Number(o.giftDays) * DAY : Math.max(cur, Number(o.until_to) || now));
   if (o.member) {
     const ents = await entsOf(o.member);
     for (const p of PLANS[o.plan].products) {
@@ -2229,8 +2250,8 @@ async function handle(req: Request, now: number) {
       }
       return { ok: true, member: await memberRow(id), ...(album ? { album } : {}), ...(albumError ? { albumError } : {}) };
     }
-    // 이용권 선물(합침 고침 라운드 1 — 1/1 미리 해 보기 ③ #3, 시즌 2 1등 등): {member, months: 1 | 12, note?, key} → {order, until, member, again?}
-    //  먼치킨 이용권만 · 돈 없이(amount 0 · pay 'gift') · 신청 줄을 바로 paid 로 넣고 grantOrder 로 늘림(1/1 전이면 1/1 부터 셈 — 계좌이체 확인과 같은 셈)
+    // 이용권 선물(합침 고침 라운드 1 — 1/1 미리 해 보기 ③ #3, 시즌 2 1등 등): {member, months: 1 | 2 | 12 또는 days: 7, note?, key} → {order, plan, until, albumUntil?, member, again?}
+    //  v28: 산 요금제 그대로(giftPlanOf — 위 머리말 ⑧) · 돈 없이(amount 0 · pay 'gift') · 신청 줄을 바로 paid 로 넣고 grantOrder 로 늘림(1/1 전이면 1/1 부터 셈 — 계좌이체 확인과 같은 셈)
     //  · key(화면이 창을 열 때 만든 11자 — 성공할 때까지 같은 값)로 신청 번호 'o'+key → 두 번 눌러도·답이 끊겨 다시 보내도 선물은 한 번(again true · 늘리지 않음)
     //  · granted 를 조건부로 채운 요청만 늘림(동시에 두 번 와도 한 번) — 늘리다 실패하면 granted 를 비우고 503(같은 key 로 다시 누르면 그때 늘림)
     //  · 막힌 계정·탈퇴(회원 없음) → 400 · 확인할 것(pay bank)·현금영수증·카드 확인·예약 작업 다시 늘리기(pay card)에 안 섞임 · 메모는 운영자 답(opsOut)에만
@@ -2247,9 +2268,12 @@ async function handle(req: Request, now: number) {
       if (!who) throw fail(400, '회원을 찾을 수 없어요(탈퇴했을 수 있어요).');
       if (who.state === 'banned') throw fail(400, '이용이 막힌 계정에는 선물할 수 없어요.');
       const oid = 'o' + key;
-      // 날 수 선물의 끝나는 때: 지금·남은 끝·1월 1일 중 늦은 때부터 days 일(1월 1일 전이면 1월 1일부터 — 개월 선물과 같음)
-      const dayEnd = days ? Math.max(now, (await entsOf(id)).munchkin || 0, PAID_FROM) + days * DAY : null;
-      const row = { id: oid, member: id, nick: who.nickname || '', plan: 'munchkin', months, amount: 0, payer: '', album: null, created: now, until_to: dayEnd,
+      // v28(12/13 지원 님 "응 산 요금제에 맞춰서 고쳐"): 산 요금제 그대로 늘림 — PRO 면 봇 + 추억앨범, PLUS 추억앨범만이면 추억앨범, 그 밖(PLUS 봇·산 적 없음)은 봇
+      const gp = await giftPlanOf(id);
+      const main = gp.plan === 'album' ? 'album' : 'munchkin';   // 답 until·7일 줄의 until_to 가 가리키는 이용권
+      // 날 수 선물의 끝나는 때(줄에 보이는 날): 지금·남은 끝·1월 1일 중 늦은 때부터 days 일(1월 1일 전이면 1월 1일부터 — 개월 선물과 같음) · 실제 늘리기는 이용권마다(grantOrder giftDays)
+      const dayEnd = days ? Math.max(now, (await entsOf(id))[main] || 0, PAID_FROM) + days * DAY : null;
+      const row = { id: oid, member: id, nick: who.nickname || '', plan: gp.plan, months, amount: 0, payer: '', album: gp.album, created: now, until_to: dayEnd,
         state: 'paid', done: now, pay: 'gift', note: line(b.note, 100) };
       const put = await db.from('bj_orders').insert(row);
       let again = false;
@@ -2261,17 +2285,46 @@ async function handle(req: Request, now: number) {
       }
       // 늘리기는 granted 를 채운 요청 하나만(처음 · 앞서 늘리다 실패해 비어 있는 것)
       const claim: any[] = await q(db.from('bj_orders').update({ granted: now }).eq('id', oid).eq('pay', 'gift').is('granted', null).select('*'));
-      let until: any = null;
+      // 같은 key 로 다시 온 것(again)은 처음 넣은 줄의 요금제·앨범 그대로(그 사이 산 요금제가 바뀌어도 한 번 정한 선물은 안 바뀜)
+      const plan = claim?.[0]?.plan || (again ? (await q(db.from('bj_orders').select('plan').eq('id', oid).maybeSingle()) as any)?.plan : null) || gp.plan;
+      const mainOf = plan === 'album' ? 'album' : 'munchkin';
+      let got: Record<string, number> = {};
       if (claim?.[0]) {
-        try { until = (await grantOrder(claim[0], now)).until.munchkin ?? null; }
+        const c = claim[0];
+        // 늘리기 전 값(검토 중간 1 — PRO 는 이용권 둘 + 앨범 하나를 차례로 쓰니, 중간에 끊긴 채 같은 key 로 다시 누르면 이미 늘린 쪽이 한 번 더 늘던 것):
+        //  실패하면 늘리기 전 값으로 되돌린 뒤에만 granted 를 비움 — 되돌리기까지 실패하면 granted 를 그대로 둬(두 번 늘지 않게) 503
+        //  · 늘리기 전 값을 읽다 실패하면(아직 아무것도 안 씀) 바로 granted 를 비움(다시 검토 중간 1 — 선물이 "이미 선물했어요"로 사라지지 않게)
+        let before: any = null, albumBefore: any = null, wrote = false;
+        try {
+          before = await entsOf(id);
+          albumBefore = c.album ? await q(db.from('bj_albums').select('paid_until').eq('id', c.album).maybeSingle()) : null;
+          wrote = true;
+          // 7일 줄(months 0)은 이용권마다 자기 끝에서 7일(giftDays) — PRO 의 봇·추억앨범 끝이 달라도 한쪽이 다른 쪽 끝으로 뛰지 않게
+          got = (await grantOrder({ ...c, ...(Number(c.months) ? {} : { giftDays: GIFT_DAYS }) }, now)).until;
+        }
         catch (e) {
+          if (wrote) try {
+            for (const p of PLANS[c.plan].products) {
+              if (before[p] == null) await q(db.from('bj_entitlements').delete().eq('member', id).eq('product', p));
+              else await q(db.from('bj_entitlements').upsert({ member: id, product: p, until: before[p] }));
+            }
+            if (albumBefore) await q(db.from('bj_albums').update({ paid_until: albumBefore.paid_until }).eq('id', c.album));
+          } catch (r) {
+            console.error('이용권 선물 되돌리기', errName(r));   // granted 는 그대로 — 같은 key 로 다시 눌러도 더 늘지 않음(운영자가 기간을 보고 판단)
+            throw e;
+          }
           await quiet(Promise.resolve(db.from('bj_orders').update({ granted: null }).eq('id', oid).eq('granted', now)));
           throw e;
         }
       }
-      if (until == null) until = (await entsOf(id)).munchkin ?? null;
+      const ents = claim?.[0] ? null : (await entsFull(id)).ents;   // again: 추억앨범 끝은 앨범 결제 끝나는 날과 견줘 늦은 쪽(entsFull — 회원 화면과 같은 날)
+      // 이번에 늘린 추억앨범 끝 = 이용권 줄과 앨범 결제 끝나는 날 중 늦은 쪽(검토 낮음 2)
+      if (got.albumPaid && got.albumPaid > (got.album || 0)) got.album = got.albumPaid;
+      const endOf = (p: string) => got[p] ?? ents?.[p] ?? null;
       const o: any = await q(db.from('bj_orders').select('*').eq('id', oid).maybeSingle());
-      return { ok: true, order: opsOut(o || row), until, member: await memberRow(id), ...(again && !claim?.[0] ? { again: true } : {}) };
+      // plan = 늘린 요금제(munchkin·bundle·album — 화면 "먼치킨 PRO로 늘렸어요") · until = 봇(추억앨범만이면 추억앨범) 끝 · albumUntil = PRO 의 추억앨범 끝
+      return { ok: true, order: opsOut(o || row), plan, until: endOf(mainOf), ...(plan === 'bundle' ? { albumUntil: endOf('album') } : {}),
+        member: await memberRow(id), ...(again && !claim?.[0] ? { again: true } : {}) };
     }
     // 운영자 메시지 보내기(v17): {member, body} → {msg}. 글은 msgBody 로 다듬는다(줄바꿈은 둠 · 1~500자). 봇은 다음 report(5분 안) 때 받는다.
     case 'ops-msg-send': {
@@ -2413,7 +2466,7 @@ function makeHandler(deps: { db: any; env: (k: string) => string | undefined; fe
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const route = new URL(req.url).pathname.replace(/^.*?\/bakje-billing\/?/, '').replace(/\/+$/, '');
     try {
-      if (req.method === 'GET' && route === 'health') return json(200, { ok: true, v: 11, giftDays: true, year: true, addon: true, push: true, newAlbum: true, albumGate: true, munchkinPass: true, card: true, receipt: true, amb: true, opMsg: true, opMsgAll: true, sub: true, freeAlbum: true });
+      if (req.method === 'GET' && route === 'health') return json(200, { ok: true, v: 12, giftDays: true, giftPlan: true, year: true, addon: true, push: true, newAlbum: true, albumGate: true, munchkinPass: true, card: true, receipt: true, amb: true, opMsg: true, opMsgAll: true, sub: true, freeAlbum: true });
       // 예약 작업(pg_cron bj-renew — 과제 4): 열쇠가 없거나 다르면 401 {ok:false} · 답은 수만
       if (req.method === 'POST' && route === 'renew-run') {
         if (!(await renewKeyOk(req))) return await denied('renew', '열쇠');

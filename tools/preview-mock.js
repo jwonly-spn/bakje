@@ -16,7 +16,7 @@
 //  운영자 앱(정기결제 Task 11 — /bakje/ops/?mock=ops-subs · ?mock=ops-subs-0): 서버 v7 운영자 동작 답 모양·글 그대로
 //   ops-orders(확인할 것·지난 신청 — 🔁 회차 신청 포함) · ops-subs(counts·subs) · ops-sub-cancel · ops-sub-now · ops-confirm · ops-reject · ops-billing · push-list
 //   · ops-subs = 자동 갱신 넷(오늘 결제 · 실패 중 · 🧪 테스트 · 1년) · ops-subs-0 = 켜진 것 없음 · mock_busy=1 이면 끄기·지금으로가 409(결제 중)
-//   · "회원" 탭(고침 라운드 1 — 이용권 선물 사진용): ops-members = 지어낸 회원 넷(밤톨 DJ · 달무리 리스너 · 먼치 엠베서더 · 운영자) · ops-gift = 서버처럼 먼치킨만 늘림(1/1 전이면 1/1 부터 · 같은 key 한 번)
+//   · "회원" 탭(고침 라운드 1 — 이용권 선물 사진용): ops-members = 지어낸 회원 넷(밤톨 DJ · 달무리 리스너 · 먼치 엠베서더 · 운영자) · ops-gift = 서버처럼 산 요금제 그대로 늘림(v28 — 처리한 것의 그 닉네임 마지막 돈 낸 신청 · 엠베서더 PRO · 1/1 전이면 1/1 부터 · 같은 key 한 번)
 //   · 로그인: 아무 아이디·비밀번호 → 운영자(info.admin 은 운영자 앱에서만 true) · 시험용 window.__bjOps = 운영자 가짜 장부(이 페이지 메모리에만)
 //   · 닉네임·입금자명·카드 이름은 모두 지어낸 것(달무리·밤톨·먼치·초코칩 · 달빛카드·별빛카드·구름카드)
 //  전체 검토 고침(11/24): &own=1 = 로그인한 밤톨이 이 앨범(먼치)의 주인(앨범 맨 위 7일 띠 사진용) · 운영자 &late=1 = 달무리의 결제 차례가 2시간 지남(counts.late)
@@ -323,17 +323,24 @@
         case 'ops-billing': ops.billing = { ...ops.billing, bank: b.bank, number: b.number, holder: b.holder, prices: b.prices, year: b.year }; save(); return reply({ ok: true, billing: ops.billing });
         case 'push-list': return reply({ ok: true, devices: ops.devices });
         case 'ops-members': return reply({ ok: true, members: ops.members || [] });
-        case 'ops-gift': {   // 서버 ops-gift 와 같은 답 모양(먼치킨만 · 1/1 전이면 1/1 부터 + 30일·360일 · 같은 key 면 again)
+        case 'ops-gift': {   // 서버 ops-gift 와 같은 답 모양(v28 산 요금제 그대로 · 1/1 전이면 1/1 부터 + 30일·360일 · 7일은 이용권마다 · 같은 key 면 again)
           const m = (ops.members || []).find((x) => x.id === b.member);
           if (!m) return reply({ ok: false, error: '회원을 찾을 수 없어요(탈퇴했을 수 있어요).' }, 400);
           if (m.state === 'banned') return reply({ ok: false, error: '이용이 막힌 계정에는 선물할 수 없어요.' }, 400);
+          const out = (o, plan, extra = {}) => ({ ok: true, order: o, plan, until: plan === 'album' ? m.ents.album : m.ents.munchkin, ...(plan === 'bundle' ? { albumUntil: m.ents.album } : {}), member: m, ...extra });
           const had = ops.recent.find((o) => o.id === 'o' + b.key);
-          if (had) return reply({ ok: true, order: had, until: m.ents.munchkin, member: m, again: true });
-          const until = Math.max(Date.now(), m.ents.munchkin || 0, Date.parse('2027-01-01T00:00:00+09:00')) + (b.days ? Number(b.days) : Number(b.months) === 12 ? 360 : Number(b.months) * 30) * DAY;   // v27 7일·2개월
-          m.ents = { ...m.ents, munchkin: until };
-          const o = opsOrder({ id: 'o' + b.key, nick: m.nick, months: b.days ? 0 : Number(b.months), until_to: b.days ? until : null, amount: 0, pay: 'gift', payAt: null, done: Date.now(), note: String(b.note || '') });
+          if (had) return reply(out(had, had.plan, { again: true }));
+          // 산 요금제: 처리한 것에서 그 닉네임의 마지막 돈 낸 신청(선물 뺌) — PRO·PRO로 올리기 = bundle · 추억앨범만 = album · 그 밖 = munchkin · 엠베서더 = bundle
+          const last = ops.recent.filter((o) => o.nick === m.nick && o.state === 'paid' && o.pay !== 'gift').sort((a, c) => (c.done || 0) - (a.done || 0))[0];
+          const plan = m.amb || (last && last.plan !== 'munchkin' && last.plan !== 'album') ? 'bundle' : last?.plan === 'album' ? 'album' : 'munchkin';
+          const add = (cur) => Math.max(Date.now(), cur || 0, Date.parse('2027-01-01T00:00:00+09:00')) + (b.days ? Number(b.days) : Number(b.months) === 12 ? 360 : Number(b.months) * 30) * DAY;   // v27 7일·2개월
+          const ents = { ...m.ents };
+          for (const p of plan === 'bundle' ? ['munchkin', 'album'] : [plan]) ents[p] = add(m.ents[p]);
+          m.ents = ents;
+          const main = plan === 'album' ? ents.album : ents.munchkin;
+          const o = opsOrder({ id: 'o' + b.key, nick: m.nick, plan, months: b.days ? 0 : Number(b.months), until_to: b.days ? main : null, amount: 0, pay: 'gift', payAt: null, done: Date.now(), note: String(b.note || '') });
           ops.recent.unshift(o); save();
-          return reply({ ok: true, order: o, until, member: m });
+          return reply(out(o, plan));
         }
       }
       return reply({ ok: false, error: '미리 보기에서 안 되는 요청' }, 400);

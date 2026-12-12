@@ -1,5 +1,5 @@
 // 운영자 이용권 선물(ops-gift — 합침 고침 라운드 1 · 1월 1일 미리 해 보기 ③-3) 시험: node --test tests/bakje-gift.test.mjs
-//  운영자만 · 먼치킨 이용권만 · 돈 없이(amount 0 · pay 'gift') · grantOrder 로 늘림(1/1 전이면 1/1 부터 셈) · 같은 key 두 번 = 선물 한 번
+//  운영자만 · 산 요금제 그대로(v28 — PRO 면 봇 + 추억앨범 · PLUS 추억앨범만이면 추억앨범 · PLUS 봇·산 적 없음은 봇) · 돈 없이(amount 0 · pay 'gift') · grantOrder 로 늘림(1/1 전이면 1/1 부터 셈) · 같은 key 두 번 = 선물 한 번
 //  · 막힌 계정·없는 회원 400 · 확인할 것·현금영수증·예약 작업 다시 늘리기에 안 섞임 · 마이그레이션 bakje_gift = schema.sql 끝 구역
 // 이름·키는 모두 지어낸 시험 값이에요(진짜 비밀 값 아님).
 import test from 'node:test';
@@ -106,7 +106,7 @@ test('ops-gift: 막힌 계정·없는 회원·기간·key 가 틀리면 400 — 
   const r = ok(await gift(t, 'mOp', { months: 12 }));
   assert.equal(r.until, K('2028-01-15T12:00'));
   assert.equal(until(t), K('2028-01-15T12:00'));
-  // 앨범 기간은 건드리지 않음(먼치킨 이용권만)
+  // 앨범 기간은 건드리지 않음(산 적 없음 → 봇만)
   assert.equal(t.T.bj_entitlements.filter((e) => e.product === 'album').length, 0);
 });
 
@@ -202,4 +202,195 @@ test('ops-gift v27(친구 초대 이벤트): 7일·2개월 — 1/1 전이면 1/1
   assert.equal(ok(await gift(u, 'mOp', { months: 2 })).until, AFTER_JAN + 60 * DAY, '끝난 이용권이면 지금부터 2개월');
   const info = ok(await s.call('mDj', 'info'));
   assert.equal(info.orders.find((x) => x.id === o.id).until_to, PAID_FROM + 7 * DAY, '내 신청에 끝나는 때가 보임');
+});
+
+// ---- v28(12/13 지원 님 "응 산 요금제에 맞춰서 고쳐"): 산 요금제 그대로 늘림 ----
+const ALB = [{ id: 'abamtol', name: '밤톨 추억앨범', state: 'active', paid_until: AFTER_JAN + 10 * DAY }];
+const OWN = [{ album: 'abamtol', member: 'mDj', created: 1 }];
+const bought = (plan, extra = {}) => ({ id: 'obuy' + plan.replace(/[^a-z]/g, '').slice(0, 8).padEnd(8, 'x'), member: 'mDj', nick: '밤톨', plan, months: 1, amount: 5000, payer: '밤톨1234',
+  album: plan === 'munchkin' ? null : 'abamtol', created: AFTER_JAN - 20 * DAY, state: 'paid', done: AFTER_JAN - 20 * DAY, pay: 'bank', ...extra });
+const ent = (s, p, m = 'mDj') => s.T.bj_entitlements.find((e) => e.member === m && e.product === p)?.until ?? null;
+const paidUntil = (s) => s.T.bj_albums.find((a) => a.id === 'abamtol').paid_until;
+const proSetup = (plan, more = {}) => setup({ now: AFTER_JAN, albums: ALB.map((a) => ({ ...a })), owners: OWN, orders: [bought(plan)],
+  ents: [{ member: 'mDj', product: 'munchkin', until: AFTER_JAN + 5 * DAY }, { member: 'mDj', product: 'album', until: AFTER_JAN + 10 * DAY }], ...more });
+
+test('ops-gift v28: PRO(bundle)를 산 사람 → 봇·추억앨범·앨범 결제 끝나는 날이 같이 늘어남 · 줄 plan bundle · 답 plan·albumUntil · munchkin-pass kind bundle', async () => {
+  const s = proSetup('bundle');
+  const r = ok(await gift(s, 'mOp', { months: 1, note: '친구 초대' }));
+  assert.equal(r.plan, 'bundle');
+  assert.equal(r.until, AFTER_JAN + 35 * DAY, '봇: 남은 5일 + 30일');
+  assert.equal(r.albumUntil, AFTER_JAN + 40 * DAY, '추억앨범: 남은 10일 + 30일');
+  assert.equal(ent(s, 'munchkin'), AFTER_JAN + 35 * DAY);
+  assert.equal(ent(s, 'album'), AFTER_JAN + 40 * DAY);
+  assert.equal(paidUntil(s), AFTER_JAN + 40 * DAY, '앨범이 막히지 않게 결제 끝나는 날도');
+  const o = gifts(s)[0];
+  assert.equal(o.plan, 'bundle');
+  assert.equal(o.album, 'abamtol');
+  assert.equal(o.amount, 0);
+  assert.equal(o.note, '친구 초대');
+  assert.equal(ok(await s.call('mDj', 'munchkin-pass')).kind, 'bundle');
+  // 휴대폰 먼치킨(PRO = 두 이용권 중 이른 끝)도 선물만큼 이어짐
+  assert.equal(Math.min(ent(s, 'munchkin'), ent(s, 'album')), AFTER_JAN + 35 * DAY);
+});
+
+test('ops-gift v28: PRO로 올리기(add-album·add-munchkin)를 산 사람도 PRO 로 늘림 · 7일은 이용권마다 자기 끝에서 7일', async () => {
+  for (const plan of ['add-album', 'add-munchkin']) {
+    const s = proSetup(plan);
+    const r = ok(await gift(s, 'mOp', { months: undefined, days: 7 }));
+    assert.equal(r.plan, 'bundle', plan);
+    assert.equal(ent(s, 'munchkin'), AFTER_JAN + 12 * DAY, plan + ' 봇 5일 + 7일');
+    assert.equal(ent(s, 'album'), AFTER_JAN + 17 * DAY, plan + ' 추억앨범 10일 + 7일(봇 끝으로 뛰지 않음)');
+    assert.equal(paidUntil(s), AFTER_JAN + 17 * DAY, plan);
+    assert.equal(gifts(s)[0].until_to, AFTER_JAN + 12 * DAY, '줄에 보이는 날 = 봇 끝');
+    assert.equal(r.albumUntil, AFTER_JAN + 17 * DAY);
+  }
+});
+
+test('ops-gift v28: PLUS 봇(munchkin)을 산 사람·안 산 사람 → 봇만(지금과 같음) · 추억앨범 그대로', async () => {
+  const s = proSetup('munchkin');
+  const r = ok(await gift(s, 'mOp', { months: 2 }));
+  assert.equal(r.plan, 'munchkin');
+  assert.equal(r.albumUntil, undefined);
+  assert.equal(ent(s, 'munchkin'), AFTER_JAN + 65 * DAY);
+  assert.equal(ent(s, 'album'), AFTER_JAN + 10 * DAY, '추억앨범 안 늘어남');
+  assert.equal(paidUntil(s), AFTER_JAN + 10 * DAY);
+  assert.equal(gifts(s)[0].plan, 'munchkin');
+  assert.equal(gifts(s)[0].album, null);
+  const n = proSetup('bundle', { orders: [] });   // 앨범은 있어도 산 적 없음 → 봇만
+  assert.equal(ok(await gift(n, 'mOp', {})).plan, 'munchkin');
+  assert.equal(ent(n, 'album'), AFTER_JAN + 10 * DAY);
+  // 선물만 받은 적 있는 분(돈 낸 신청 없음)도 봇만 — 앞선 선물 줄(plan bundle 이어도)은 셈에서 빠짐
+  const g = proSetup('bundle', { orders: [bought('bundle', { pay: 'gift', amount: 0 })] });
+  assert.equal(ok(await gift(g, 'mOp', {})).plan, 'munchkin');
+  // 테스트 결제(state test)는 산 것이 아님
+  const t = proSetup('bundle', { orders: [bought('bundle', { state: 'test' })] });
+  assert.equal(ok(await gift(t, 'mOp', {})).plan, 'munchkin');
+});
+
+test('ops-gift v28: PLUS 추억앨범만(album) 산 사람 → 추억앨범만 늘림(봇 그대로) · 답 until = 추억앨범 끝', async () => {
+  const s = proSetup('album');
+  const r = ok(await gift(s, 'mOp', { months: 1 }));
+  assert.equal(r.plan, 'album');
+  assert.equal(r.until, AFTER_JAN + 40 * DAY);
+  assert.equal(r.albumUntil, undefined);
+  assert.equal(ent(s, 'album'), AFTER_JAN + 40 * DAY);
+  assert.equal(ent(s, 'munchkin'), AFTER_JAN + 5 * DAY, '봇 안 늘어남');
+  assert.equal(paidUntil(s), AFTER_JAN + 40 * DAY);
+  const d = proSetup('album');
+  const w = ok(await gift(d, 'mOp', { months: undefined, days: 7 }));
+  assert.equal(w.until, AFTER_JAN + 17 * DAY);
+  assert.equal(gifts(d)[0].until_to, AFTER_JAN + 17 * DAY, '7일 줄의 날 = 추억앨범 끝');
+});
+
+test('ops-gift v28: 마지막으로 산 것 기준(PLUS 봇 → 뒤에 PRO = PRO) · 엠베서더는 PRO · 시범 앨범(paid_until 없음)은 끝나는 날을 새로 만들지 않음', async () => {
+  const s = proSetup('munchkin', { orders: [bought('munchkin', { id: 'obuyold00001', done: AFTER_JAN - 40 * DAY }), bought('bundle')] });
+  assert.equal(ok(await gift(s, 'mOp', {})).plan, 'bundle');
+  const a = proSetup('munchkin', { orders: [], ambs: [{ member: 'mDj', created: 1 }] });
+  assert.equal(ok(await gift(a, 'mOp', {})).plan, 'bundle');
+  const f = proSetup('bundle', { albums: [{ ...ALB[0], paid_until: null }] });
+  const r = ok(await gift(f, 'mOp', {}));
+  assert.equal(r.plan, 'bundle');
+  assert.equal(paidUntil(f), null, '시범 앨범은 그대로(검사 안 함)');
+  assert.equal(gifts(f)[0].album, null);
+  assert.equal(ent(f, 'album'), AFTER_JAN + 40 * DAY, '추억앨범 이용권 기간은 늘어남');
+});
+
+test('ops-gift v28: PRO 선물을 같은 key 로 두 번 → 한 번(봇·추억앨범·앨범 모두 한 번만) · 그 사이 산 요금제가 바뀌어도 again 답은 처음 요금제 · 1/1 전이면 1/1 부터', async () => {
+  const s = proSetup('bundle');
+  ok(await gift(s, 'mOp', {}));
+  s.T.bj_orders.push(bought('munchkin', { id: 'obuynew00001', done: AFTER_JAN + 1 }));
+  const again = ok(await gift(s, 'mOp', {}));
+  assert.equal(again.again, true);
+  assert.equal(again.plan, 'bundle');
+  assert.equal(again.until, AFTER_JAN + 35 * DAY);
+  assert.equal(again.albumUntil, AFTER_JAN + 40 * DAY);
+  assert.equal(ent(s, 'munchkin'), AFTER_JAN + 35 * DAY);
+  assert.equal(ent(s, 'album'), AFTER_JAN + 40 * DAY);
+  assert.equal(paidUntil(s), AFTER_JAN + 40 * DAY);
+  assert.equal(gifts(s).length, 1);
+  // 동시에 두 번도 한 번
+  const t = proSetup('bundle');
+  await Promise.all([gift(t, 'mOp', {}), gift(t, 'mOp', {})]);
+  assert.equal(gifts(t).length, 1);
+  assert.equal(ent(t, 'album'), AFTER_JAN + 40 * DAY);
+  // 1/1 전(무료 기간)에 PRO 선물 → 둘 다 1/1 부터 30일
+  const b = setup({ now: BEFORE_DEC, albums: [{ ...ALB[0], paid_until: PAID_FROM }], owners: OWN, orders: [bought('bundle', { done: BEFORE_DEC - DAY })] });
+  const r = ok(await gift(b, 'mOp', {}));
+  assert.equal(r.until, JAN31);
+  assert.equal(r.albumUntil, JAN31);
+  assert.equal(paidUntil(b), JAN31);
+});
+
+// 검토 중간 1(v28): PRO 선물을 늘리다 앨범 쓰기에서 끊김 → 봇·추억앨범을 늘리기 전으로 되돌리고 granted 를 비움 → 같은 key 로 다시 누르면 한 번만 늘어남
+const failAlbumWrites = (s, times) => {
+  const orig = s.db.from.bind(s.db);
+  let left = times;
+  s.db.from = (n) => {
+    const b = orig(n);
+    if (n !== 'bj_albums') return b;
+    const up = b.update.bind(b);
+    b.update = (v) => {
+      if (left-- > 0) { const bad = { eq: () => bad, then: (ok) => ok({ data: null, error: { code: '57014', message: '시험 끊김' } }) }; return bad; }
+      return up(v);
+    };
+    return b;
+  };
+};
+test('ops-gift v28: PRO 선물이 앨범 쓰기에서 끊기면 되돌림 → 같은 key 로 다시 누르면 봇·추억앨범 모두 7일 한 번 · 되돌리기도 끊기면 granted 그대로(더 안 늚)', async () => {
+  const s = proSetup('bundle');
+  failAlbumWrites(s, 1);
+  const bad = await gift(s, 'mOp', { months: undefined, days: 7 });
+  assert.equal(bad.status, 503);
+  assert.equal(ent(s, 'munchkin'), AFTER_JAN + 5 * DAY, '봇 되돌림');
+  assert.equal(ent(s, 'album'), AFTER_JAN + 10 * DAY, '추억앨범 되돌림');
+  assert.equal(paidUntil(s), AFTER_JAN + 10 * DAY);
+  assert.equal(gifts(s)[0].granted ?? null, null);
+  const r = ok(await gift(s, 'mOp', { months: undefined, days: 7 }));
+  assert.equal(r.again, undefined);
+  assert.equal(ent(s, 'munchkin'), AFTER_JAN + 12 * DAY, '봇 7일 한 번(14일 아님)');
+  assert.equal(ent(s, 'album'), AFTER_JAN + 17 * DAY);
+  assert.equal(paidUntil(s), AFTER_JAN + 17 * DAY);
+  // 되돌리기(앨범 되돌리기)까지 끊김 → granted 를 남겨 다시 눌러도 더 늘지 않음
+  const t = proSetup('bundle');
+  failAlbumWrites(t, 2);
+  assert.equal((await gift(t, 'mOp', {})).status, 503);
+  assert.ok(gifts(t)[0].granted, 'granted 그대로');
+  const end = ent(t, 'munchkin');
+  const again = ok(await gift(t, 'mOp', {}));
+  assert.equal(again.again, true);
+  assert.equal(ent(t, 'munchkin'), end, '더 늘지 않음');
+});
+
+test('ops-gift v28: 답 albumUntil 은 앨범 결제 끝나는 날이 더 늦으면 그 날(회원 화면과 같은 날)', async () => {
+  const s = proSetup('bundle', { albums: [{ ...ALB[0], paid_until: AFTER_JAN + 50 * DAY }] });
+  const r = ok(await gift(s, 'mOp', {}));
+  assert.equal(r.albumUntil, AFTER_JAN + 80 * DAY);
+  assert.equal(ent(s, 'album'), AFTER_JAN + 40 * DAY);
+  assert.equal(ok(await s.call('mDj', 'info')).ents.album, AFTER_JAN + 80 * DAY);
+  const again = ok(await gift(s, 'mOp', {}));
+  assert.equal(again.albumUntil, AFTER_JAN + 80 * DAY);
+});
+
+// 다시 검토 중간 1: 늘리기 전 값을 읽다 끊기면(아직 아무것도 안 씀) granted 를 비움 → 같은 key 로 다시 누르면 그때 늘어남("이미 선물했어요"로 사라지지 않음)
+test('ops-gift v28: 늘리기 전 값 읽기가 끊기면 granted 비움 → 다시 누르면 한 번 늘어남', async () => {
+  const s = proSetup('bundle');
+  const orig = s.db.from.bind(s.db);
+  let left = 1;
+  s.db.from = (n) => {
+    const b = orig(n);
+    if (n !== 'bj_entitlements') return b;
+    const sel = b.select.bind(b);
+    b.select = (...a) => {
+      if (left-- > 0) { const bad = { eq: () => bad, then: (ok) => ok({ data: null, error: { code: '57014', message: '시험 끊김' } }) }; return bad; }
+      return sel(...a);
+    };
+    return b;
+  };
+  assert.equal((await gift(s, 'mOp', {})).status, 503);
+  assert.equal(gifts(s)[0].granted ?? null, null);
+  assert.equal(ent(s, 'munchkin'), AFTER_JAN + 5 * DAY);
+  const r = ok(await gift(s, 'mOp', {}));
+  assert.equal(r.again, undefined);
+  assert.equal(ent(s, 'munchkin'), AFTER_JAN + 35 * DAY);
+  assert.equal(ent(s, 'album'), AFTER_JAN + 40 * DAY);
 });
