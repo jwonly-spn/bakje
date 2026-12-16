@@ -76,6 +76,8 @@ function fakeDb(seed) {
       update(v) { st.op = 'update'; st.vals = v; return b; },
       delete() { st.op = 'delete'; return b; },
       eq(c, v) { st.filters.push((r) => r[c] === v); return b; },
+      neq(c, v) { st.filters.push((r) => r[c] !== v); return b; },
+      not(c, op, v) { assert.equal(op,'is'); st.filters.push((r) => (r[c] ?? null) !== v); return b; },
       in(c, vs) { st.filters.push((r) => vs.includes(r[c])); return b; },
       is(c, v) { st.filters.push((r) => (r[c] ?? null) === v); return b; },
       lt(c, v) { st.filters.push((r) => r[c] != null && r[c] < v); return b; },
@@ -152,6 +154,34 @@ const msg = (s, id) => s.T.bj_op_messages.find((m) => m.id === id);
 async function withRandom(v, fn) { const keep = Math.random; Math.random = () => v; try { return await fn(); } finally { Math.random = keep; } }
 
 // ================= 시험 =================
+
+test('무료 채팅은 운영자만 변경하고 필요한 무료 앱에만 내려준다', async () => {
+  const s = await setup({ now: Date.parse('2027-01-04T00:00:00+09:00') });
+  const freeChat = { bot: '먼치킨 봇으로 함께해요.', studio: '무무와 함께해요.' };
+  for (const action of ['ops-free-chat', 'ops-free-chat-save']) {
+    assert.equal((await s.call(null, action, { freeChat })).status, 401);
+    assert.equal((await s.call('mDj', action, { freeChat })).status, 403);
+  }
+  const initial = ok(await s.call('mOp','ops-free-chat'));
+  assert.deepEqual(initial.freeChat, initial.defaults);
+  assert.match(initial.defaults.bot, /먼치킨 봇 무료 버전/);
+  assert.match(initial.defaults.studio, /MUMU Studio 무료 버전/);
+  const save = value => s.call('mOp','ops-free-chat-save',{freeChat:value});
+  ok(await save({...freeChat, bot:' '+freeChat.bot+' ', extra:'무시'}));
+  for (const bot of ['',null,123,'   ','한\n줄','나'.repeat(196),'앞\f뒤']) {
+    assert.equal((await save({...freeChat, bot})).status,400);
+  }
+  assert.deepEqual(ok(await s.call('mOp','ops-free-chat')).freeChat,freeChat);
+  const pass = (who='mDj', body={freeChat:true}) => s.call(who,'munchkin-pass',body).then(ok);
+  assert.deepEqual((await pass()).freeChat,freeChat);
+  assert.equal((await pass('mDj',{})).freeChat,undefined);
+  assert.equal((await pass('mOp')).freeChat,undefined);
+  ok(await save(initial.defaults));
+  assert.deepEqual((await pass()).freeChat,initial.defaults);
+  s.db.fail = table => table === 'bj_settings';
+  assert.equal((await pass()).freeChat,undefined);
+  assert.notEqual((await save(freeChat)).status,200);
+});
 
 test('health: opMsg true(v 8 — 2026-12-07 자동 갱신 합침으로 v 7 → 8)', async () => {
   const s = await setup();

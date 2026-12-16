@@ -231,6 +231,21 @@ async function needMember(req: Request, now: number) {
   if (m.state === 'banned') throw fail(403, '이용이 막힌 계정이에요.');
   return m;
 }
+// 운영자 설정 한 건만 공유한다. 앱에서 한 채팅으로 전송할 수 있는 길이(UTF-16)만 허용한다.
+const defaultFreeChat = {
+  bot: '지금 이 방송은 먼치킨 봇 무료 버전과 함께합니다.',
+  studio: '지금 이 방송은 MUMU Studio 무료 버전과 함께합니다.',
+};
+function freeChatLines(v: unknown) {
+  const valid = (s: unknown): s is string => typeof s === 'string' && !!s.trim() && s.trim().length <= 195
+    && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(s);
+  if (!isObj(v) || !valid(v.bot) || !valid(v.studio)) throw fail(400, '두 문구 모두 한 줄로 195자 이내로 입력해 주세요.');
+  return { bot: v.bot.trim(), studio: v.studio.trim() };
+}
+async function readFreeChat() {
+  const row: any = await q(db.from('bj_settings').select('value').eq('key', 'free_chat').maybeSingle());
+  return row ? freeChatLines(row.value) : defaultFreeChat;
+}
 async function cfg() {
   const r: any = await q(db.from('bj_settings').select('value').eq('key', 'billing').maybeSingle());
   const v = isObj(r?.value) ? r.value : {};
@@ -1982,7 +1997,11 @@ async function handle(req: Request, now: number) {
       const tempUntil = me.is_admin === true || amb ? 0 : await tempPassOf(me.id, now);
       const temp = tempUntil > real;
       const until = temp ? tempUntil : real;
+      // 문구 조회가 실패해도 이용권 확인은 계속한다. 이전 앱·체험·유료 회원은 추가 조회하지 않는다.
+      const freeChat = b.freeChat === true && now >= PAID_FROM && until <= now
+        ? await readFreeChat().catch(() => null) : null;
       return { ok: true, active: until > now, until: until || null, kind: until ? (amb || (plan && plan !== 'munchkin') ? 'bundle' : 'munchkin') : null, ...(temp ? { temp: true, tempUntil } : {}),
+        ...(freeChat ? { freeChat } : {}),
         // 엠베서더는 결제하지 않으니(차례가 오면 renew-run 이 끔) renew 를 싣지 않는다 — 봇 자동 갱신 띠가 "곧 결제"를 보이지 않게(고침 라운드 1 Minor 2)
         from: PAID_FROM, now, free: now < PAID_FROM, waiting: waiting.length, sent: waiting.some((o: any) => Boolean(o.sent)), renew: amb ? null : renew, ...(amb ? { ambassador: true } : {}) };
     }
@@ -2197,6 +2216,13 @@ async function handle(req: Request, now: number) {
   // ── 운영자 ──
   if (me.is_admin !== true) throw fail(403, '운영자만 할 수 있어요.');
   switch (b.action) {
+    case 'ops-free-chat':
+      return { ok: true, freeChat: await readFreeChat(), defaults: defaultFreeChat };
+    case 'ops-free-chat-save': {
+      const value = freeChatLines(b.freeChat);
+      await q(db.from('bj_settings').upsert({ key: 'free_chat', value, updated: now }, { onConflict: 'key' }));
+      return { ok: true, freeChat: value };
+    }
     case 'ops-orders': {
       const [waiting, recent, odd, c]: any = await Promise.all([
         q(db.from('bj_orders').select('*').eq('state', 'pending').eq('pay', 'bank').order('created', { ascending: true }).limit(200)),   // 카드 신청은 확인할 것이 없어 빠진다(v6)

@@ -103,6 +103,11 @@ dialog.sheet h2 { margin: 0; font-size: 19px; color: var(--text); }
 .sheet-btns { display: grid; grid-template-columns: 1fr 1.6fr; gap: 8px; margin-top: 4px; }
 /* 확인 창 안의 이름 붙은 칸(11/29 엠베서더 앨범 주소) */
 .ask-field { display: grid; gap: 6px; }
+.free-chat-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; }
+.free-chat-line button { min-height: 38px; padding: 4px; color: var(--blue-text); background: none; border: none; cursor: pointer; font-size: 14px; }
+.free-chat-edit textarea { resize: vertical; line-height: 1.45; font-family: inherit; }
+.free-chat-edit .hint { font-size: 14px; color: var(--muted); line-height: 1.5; }
+.free-chat-edit .error { font-size: 14px; color: var(--red); }
 .with-suffix { display: flex; align-items: center; gap: 6px; }
 .with-suffix .field { flex: 1; min-width: 0; }
 .with-suffix .muted { white-space: nowrap; }

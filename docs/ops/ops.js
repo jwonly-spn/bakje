@@ -371,6 +371,64 @@ async function subNow(s, btn) {
 const md = (ms) => { const d = new Date(Number(ms)); return `${d.getMonth() + 1}월 ${d.getDate()}일`; };
 let acting = null;   // 지금 처리 중인 일 { id, kind } — 두 번 누르기 막기
 
+// 설정 본문은 주기적으로 다시 그려진다. 편집 중인 문구는 별도 창에 유지한다.
+async function editFreeChat() {
+  if (document.querySelector('.free-chat-edit')) return;
+  const title = h('h2', { id: 'free-chat-title', text: '무료 방송 안내 문구' });
+  const dlg = h('dialog', { class: 'sheet free-chat-edit', 'aria-labelledby': title.id }, title);
+  const dismiss = () => { dlg.close(); dlg.remove(); };
+  const cancel = h('button', { type: 'button', class: 'btn', text: '취소', onclick: dismiss });
+  const info = h('p', { class: 'hint', text: '문구를 불러오는 중이에요.' });
+  const error = h('p', { role: 'alert', class: 'error', hidden: true });
+  const save = h('button', { type: 'button', class: 'btn primary', text: '저장', disabled: true });
+  dlg.append(info, error, h('div', { class: 'sheet-btns' }, cancel, save));
+  dlg.addEventListener('cancel', e => { e.preventDefault(); if (!cancel.disabled) dismiss(); });
+  document.body.append(dlg);
+  dlg.showModal();
+  try {
+    const {freeChat, defaults} = await bill('ops-free-chat');
+    if (!dlg.open) return;
+    info.replaceChildren(linesOf('앱이 이용권을 다시 확인하면 바뀌어요. 보통 30분 안에 반영돼요.'));
+    const fields = {};
+    for (const [key, label] of [['bot','먼치킨 봇'],['studio','MUMU Studio']]) {
+      const id = 'free-chat-' + key;
+      const box = h('textarea', { class: 'field', rows: 3, id, maxlength: 195, spellcheck: 'false' });
+      box.value = freeChat[key];
+      fields[key] = box;
+      const reset = h('button', { type: 'button', text: '기본 문구로', 'aria-label': label + ' 기본 문구로',
+        onclick: () => { if (!box.disabled) { box.value = defaults[key]; box.focus(); } } });
+      error.before(h('div', { class: 'ask-field' },
+        h('div', { class: 'free-chat-line' }, h('label', { for: id, text: label }), reset), box));
+    }
+    save.disabled = false;
+    save.onclick = async () => {
+      error.hidden = true;
+      const value = {};
+      for (const [key, box] of Object.entries(fields)) {
+        if (!box.value.trim() || box.value.trim().length > 195 || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(box.value)) {
+          error.textContent = '각 문구를 한 줄로 195자 이내로 입력해 주세요.';
+          error.hidden = false; box.focus(); return;
+        }
+        value[key] = box.value.trim();
+      }
+      const controls = dlg.querySelectorAll('button,textarea');
+      controls.forEach(el => { el.disabled = true; });
+      try {
+        await bill('ops-free-chat-save', {freeChat: value});
+        dismiss();
+        toast('무료 방송 안내 문구를 저장했어요.');
+      } catch (err) {
+        controls.forEach(el => { el.disabled = false; });
+        error.textContent = err.message;
+        error.hidden = false;
+      }
+    };
+  } catch (err) {
+    info.textContent = '문구를 불러오지 못했어요.';
+    error.textContent = err.message;
+    error.hidden = false; cancel.textContent = '닫기';
+  }
+}
 function settingsView() {
   const wrap = h('section', { class: 'settings' });
   // 알림
@@ -393,6 +451,10 @@ function settingsView() {
           h('div', { class: 'dev-text' }, h('b', { text: d.label + (d.id === mine ? ' (이 폰)' : '') }), meta('muted small', [`연결 ${ymd(d.created)}`, d.ok ? '마지막 알림 ' + when(d.ok) : ''])),
           h('button', { class: 'btn small', type: 'button', text: '지우기', 'aria-label': `${d.label} 지우기`, onclick: () => removeDevice(d) }))),
       h('p', { class: 'muted small', lines: '폰을 바꾸면: 새 폰에서 이 앱을 다시 홈 화면에 추가 → 로그인 → 알림 켜기. 예전 폰은 여기서 지우면 돼요(앱을 지운 폰은 저절로 빠져요).' })));
+  wrap.append(h('h2', { text: '무료 방송 안내' }),
+    h('div', { class: 'group' },
+      h('p', { class: 'small', text: '무료 버전에서 방송을 시작할 때 한 번, 이후 10분마다 채팅으로 안내해요.' }),
+      h('button', { class: 'btn tonal', type: 'button', text: '안내 문구 변경', onclick: editFreeChat })));
   // 계좌·가격
   const b = S.data?.billing;
   if (b) {
