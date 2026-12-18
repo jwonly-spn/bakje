@@ -783,6 +783,22 @@ function msgCard(x) {
 }
 // 전체 메시지 한 묶음: "📢 전체 (N명)" · 글 · 보낸 때 · [봇에 닿음 a명 · ✅ 확인 b명 — 받은 사람 보기](누르면 사람마다 상태) · [지우기] = 묶음 전체
 const openBatches = new Set();   // 펼친 묶음(1분마다 다시 그려도 펼친 그대로)
+const openBodies = new Set();    // 받은 사람 목록과 본문은 따로 접어요.
+function batchBody({ batch, body }) {
+  const text = String(body ?? '');
+  if (text.length <= 64 && text.split('\n').length <= 2) return h('p', { class: 'msg', text });
+  const preview = text.replace(/\s+/g, ' ').trim();
+  return h('details', { class: 'batch-body', open: openBodies.has(batch), ontoggle: (e) => {
+    if (e.target.open) openBodies.add(batch); else openBodies.delete(batch);
+  } },
+    h('summary', null,
+      h('span', { class: 'batch-preview', text: preview }),
+      h('span', { class: 'recips-more small' },
+        h('span', { class: 'when-closed', text: '본문 펼치기' }),
+        h('span', { class: 'when-open', text: '본문 접기' }),
+        h('span', { class: 'chev', 'aria-hidden': 'true', text: '›' }))),
+    h('p', { class: 'msg', text }));
+}
 const rankOf = (x) => (x.seen ? 0 : x.delivered ? 1 : 2);
 function batchCard(g) {
   const n = g.rows.length;
@@ -797,7 +813,7 @@ function batchCard(g) {
     h('ul', { class: 'recips' }, rows.map((x) => { const [label, tone] = msgState(x); return h('li', null, h('span', { class: 'recip-name', text: x.name || 'DJ' }), h('span', { class: 'chip ' + tone, text: label })); })));
   return h('article', { class: 'card msg-card batch' + (seen === n && n ? ' sent' : '') },
     h('div', { class: 'card-top' }, h('b', { class: 'who-s', text: `📢 전체 (${n}명)` }), h('span', { class: 'chip blue', text: '모두에게' })),
-    h('p', { class: 'msg', text: g.body }),
+    batchBody(g),
     h('div', { class: 'slim-row' },
       meta('muted small', [`보냄 ${when(g.created)}`, got < n ? `${n - got}명은 먼치킨을 켜면 떠요` : '']),
       h('button', { class: 'btn small', type: 'button', disabled: !!acting, text: busy ? '지우는 중…' : '지우기', 'aria-label': `${n}명에게 보낸 전체 메시지 지우기`, onclick: () => delBatch(g) })),
@@ -828,6 +844,7 @@ async function delBatch(g) {
     await bill('ops-msg-del', { batch: g.batch });
     if (S.msgs) S.msgs = S.msgs.filter((y) => y.batch !== g.batch);
     openBatches.delete(g.batch);
+    openBodies.delete(g.batch);
     toast('전체 메시지를 지웠어요');
   } catch (err) { toast(err.message, true); }
   finally { acting = null; render(); }
