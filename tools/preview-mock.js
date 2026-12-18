@@ -59,7 +59,10 @@
   const PRODUCTS = { munchkin: ['munchkin'], album: ['album'], bundle: ['munchkin', 'album'] };
   let st = null;
   try { st = JSON.parse(sessionStorage.getItem('mock_st') || 'null'); } catch { st = null; }
-  st ||= { me: { id: 'mabcdefghijk', nickname: '밤톨', loginId: 'bamtol_dj', kakao: false }, orders: [], owns: sessionStorage.getItem('mock_own') ? ['munchi'] : [], paid: {} };
+  // 본인인증(2026-12-18): 밤톨은 본인인증한 회원. &verify=need = 인증 없이 가입했던 회원(다음 로그인 때 한 번 — 사진용)
+  if (q.get('verify')) sessionStorage.setItem('mock_verify', q.get('verify'));
+  const needVerify = sessionStorage.getItem('mock_verify') === 'need';
+  st ||= { me: { id: 'mabcdefghijk', nickname: '밤톨', loginId: 'bamtol_dj', kakao: false, verified: !needVerify }, orders: [], owns: sessionStorage.getItem('mock_own') ? ['munchi'] : [], paid: {} };
   st.ents ||= { munchkin: SUB_ENTS[kind] || now + 12 * DAY };   // 이용 기간(제품마다 끝나는 때)
   st.subs ||= firstSub();   // 자동 갱신(서버 bj_subs — 화면에 주는 칸만)
   st.keys ||= {};           // 가짜 등록 창이 준 가짜 빌링키 → {issueId, label}(이 가짜 서버 장부에만)
@@ -164,13 +167,19 @@
     // 공개 버킷: 앨범 글(feed.json) · 뽑기판 없음 · 호스트 표 없음
     if (path.includes('/storage/v1/object/public/bakje/')) return path.endsWith('/feed.json') ? reply(feed()) : notFound();
     if (path.endsWith('/bakje/feed')) return reply({ ok: true, snap: feed() });
-    if (path.endsWith('/bakje/members-config')) return reply({ ok: true, members: { password: true, kakao: true } });
+    if (path.endsWith('/bakje/members-config')) return reply({ ok: true, members: { password: true, kakao: true, verify: { storeId: 'store-mock', channelKey: 'channel-key-mock' }, age14: true } });
     if (path.endsWith('/bakje/sso-check')) return reply({ ok: true, has: true });   // 로그인 이어 주기는 건너뜀(서버 주소로 넘어가지 않게)
     if (path.endsWith('/bakje/visit')) return reply({ ok: true, today: 12, total: 345 });
     if (path.endsWith('/bakje-social/notes')) return reply({ ok: true, notes: [] });
     if (path.endsWith('/bakje/member')) {
       switch (b.action) {
-        case 'login': case 'signup': case 'ticket': return reply({ ok: true, session: TOKEN, member: st.me });
+        case 'login': case 'ticket': return reply({ ok: true, session: TOKEN, member: st.me });
+        // 새로 가입 = 본인인증·닉네임 전(가입 2단계 사진용)
+        case 'signup': st.me = { id: 'mabcdefghijk', nickname: '', loginId: b.loginId || 'bamtol_dj', kakao: false, verified: false }; save(); return reply({ ok: true, session: TOKEN, member: st.me });
+        case 'verify-start': case 'find-start': return reply({ ok: true, id: 'bjv-' + 'a'.repeat(20) });
+        // 본인인증 마무리: 가짜 창에서 "인증하기"를 골랐으면 인증한 회원으로
+        case 'verify-done': st.me.verified = true; save(); return reply({ ok: true, member: st.me });
+        case 'find-done': return reply({ ok: true, account: { loginId: st.me.loginId, kakao: false }, reset: 'R'.repeat(43) });
         case 'me': return sess ? reply({ ok: true, member: st.me, banned: false, owns: st.owns }) : reply({ ok: false, error: '다시 로그인해 주세요.' }, 401);
         case 'nickname': st.me.nickname = b.nickname; save(); return reply({ ok: true, member: st.me });
         case 'logout': return reply({ ok: true });
@@ -368,6 +377,12 @@
   const who = (c) => `${c?.fullName || ''} · ${c?.phoneNumber || ''} · ${c?.email || ''}`;
   // 가짜 포트원 — 실제 PortOne.requestPayment·requestIssueBillingKey 와 같은 모양으로 답한다(PC: 답 · 휴대폰: redirectUrl 로 넘어감)
   window.__bjMockPortOne = {
+    // 가짜 본인인증 창(KG이니시스 통합인증 흉내) — 이름·전화번호를 받지 않고 고르기만
+    async requestIdentityVerification(req) {
+      const pick = await fakeWindow(['가짜 KG이니시스 통합인증 창 (미리 보기)', '토스·PASS·네이버 등으로 본인인증'], [['ok', '인증하기'], ['cancel', '닫기']]);
+      await new Promise((r) => setTimeout(r, 200));
+      return pick === 'ok' ? { identityVerificationId: req.identityVerificationId } : { identityVerificationId: req.identityVerificationId, code: 'IDENTITY_VERIFICATION_CANCELLED', message: '본인인증을 그만뒀어요.' };
+    },
     async requestPayment(req) {
       const preset = sessionStorage.getItem('mock_pay') || '';
       const mobile = preset.startsWith('mobile-');
