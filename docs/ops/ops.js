@@ -639,20 +639,20 @@ function loadMembers() {
   return membersLoading;
 }
 
-// ---------- 운영자 메시지(2026-11-28, bakje-billing ops-msg-send · ops-msg-send-all · ops-msgs · ops-msg-del) ----------
+// ---------- 운영자 메시지(2026-11-28, bakje-billing ops-msg-send · ops-msg-send-both · ops-msgs · ops-msg-del) ----------
 // 사용자 "먼치킨 쓰는 사람들한테 개인적으로 봇에 메세지 … 그 사람이 확인하기 누르면 나한테 확인했음 하고 뜨게". 답장은 없다.
 //  회원 카드 [메시지] → 아래에서 올라오는 쓰기 칸(1~500자, 줄바꿈 됨) → 보내기. DJ 봇(0.24.2+)은 5분마다 보내는 상태 한 줄의 답으로 받는다.
 //  "메시지" 탭 = 최근 7일 보낸 것(새것부터): 아직 안 닿음(delivered 없음) · 봇에 닿음 · ✅ 확인(seen). DJ 가 확인하면 운영자 폰에 알림(누르면 /ops/#msgs).
-//  전체 메시지(사용자 "운영자 페이지에서 전체 메세지도 가능하게"): [모두에게 보내기] → ops-msg-send-all — 봇을 쓰는 회원마다 한 줄(같은 batch).
+//  전체 메시지(사용자 "운영자 페이지에서 전체 메세지도 가능하게"): [모두에게 보내기] → ops-msg-send-both — 두 앱의 회원마다 한 줄(같은 batch).
 //   목록에서 같은 batch 는 카드 하나("📢 전체 (N명)") · 눌러서 받은 사람마다 상태 · [지우기]는 묶음 전체. 전체 메시지는 확인해도 휴대폰 알림이 안 온다(서버).
 const MSG_MAX = 500;
 function msgState(x) {
   if (x.seen) return [`✅ 확인 ${mdhm(x.seen)}`, 'green'];
-  if (x.delivered) return ['봇에 닿음', 'blue'];
+  if (x.delivered) return [x.batch?.startsWith('s') ? '앱에 닿음' : '봇에 닿음', 'blue'];
   return ['아직 안 닿음', 'gray'];
 }
-// 전체 메시지를 받는 회원 수(서버와 같은 기준: 봇을 쓰는 회원 · 운영자와 막힌 계정 빼고). 회원 목록이 없으면 null.
-const allTargets = () => (S.members ? S.members.filter((m) => m.bot && !m.admin && m.state !== 'banned').length : null);
+// 전체 메시지를 받는 회원 수(두 앱을 같이 쓰면 한 명). 회원 목록이 없으면 null.
+const allTargets = () => (S.members ? S.members.filter((m) => (m.bot || m.studio) && !m.admin && m.state === 'active').length : null);
 
 // 쓰기 칸(아래에서 올라옴) — 한 사람에게 · 모두에게 같이 씀. 쓰던 글은 닫아도 남겨 둔다(key 마다, 보내면 지움).
 //  head = 제목 아래에 넣을 것들(안내·경고) · before() = 보내기 전에 한 번 더 묻기(아니면 false) · send(body) = 보내기(실패하면 throw — 글은 그대로)
@@ -717,22 +717,22 @@ function composeMsg(m) {
       if (S.tab === 'msgs') render();
     } });
 }
-// 모두에게 보내기: 받는 수 줄(회원 목록이 없으면 불러와서 채움 — 못 불러오면 그 줄은 빠짐) → [보내기] → "N명에게 보낼까요?" → ops-msg-send-all
+// 모두에게 보내기: 받는 수 줄(회원 목록이 없으면 불러와서 채움 — 못 불러오면 그 줄은 빠짐) → [보내기] → "N명에게 보낼까요?" → ops-msg-send-both
 function composeAll() {
   const who = h('p', { class: 'msg-warn small', hidden: true });
-  const paint = () => { const n = allTargets(); who.hidden = n == null; who.textContent = n == null ? '' : `먼치킨 봇을 쓰는 회원 ${n}명에게 보내요.`; };
+  const paint = () => { const n = allTargets(); who.hidden = n == null; who.textContent = n == null ? '' : `먼치킨 봇이나 무무스튜디오를 쓰는 회원 ${n}명에게 보내요.`; };
   paint();
   if (!S.members) loadMembers().then(paint);
   composeSheet({ key: '*all', title: '모두에게 메시지', aria: '모두에게 메시지 보내기',
-    head: [who, h('p', { class: 'muted small', lines: '먼치킨 봇 화면에 창으로 떠요. 전체 메시지는 DJ가 확인해도 휴대폰 알림은 오지 않아요. 이 탭에서 누가 확인했는지 볼 수 있어요.' })],
+    head: [who, h('p', { class: 'muted small', lines: '두 앱을 쓰는 분은 한 명으로 세요. 무무스튜디오는 업데이트 후 방송을 쉬는 동안에만 창이 떠요. 확인 여부는 이 탭에서 볼 수 있어요.' })],
     before: async () => {
       const n = allTargets();
-      return !!(await ask({ title: n == null ? '봇을 쓰는 회원 모두에게 보낼까요?' : `${n}명에게 보낼까요?`, ok: '보내기', cancel: '아직',
-        lines: ['먼치킨 봇을 쓰는 회원 모두의 봇 화면에 떠요.', '운영자 계정과 이용이 막힌 계정은 빠져요.'] }));
+      return !!(await ask({ title: n == null ? '두 앱 회원 모두에게 보낼까요?' : `${n}명에게 보낼까요?`, ok: '보내기', cancel: '아직',
+        lines: ['먼치킨 봇과 무무스튜디오에 떠요.', '운영자 계정과 이용이 막힌 계정은 빠져요.'] }));
     },
     send: async (body) => {
-      const j = await bill('ops-msg-send-all', { body });
-      if (!j.count) toast('받을 회원이 없어요 · 먼치킨 봇을 쓰는 회원이 아직 없어요', true);
+      const j = await bill('ops-msg-send-both', { body });
+      if (!j.count) toast('받을 회원이 없어요 · 두 앱을 쓰는 회원이 아직 없어요', true);
       else toast(`${j.count}명에게 보냈어요 · 누가 확인했는지 이 탭에서 볼 수 있어요`);
       if (S.tab === 'msgs') { await loadMsgs(); render(); }
     } });
@@ -808,14 +808,14 @@ function batchCard(g) {
   const rows = [...g.rows].sort((a, b) => rankOf(a) - rankOf(b) || (Number(b.seen) || 0) - (Number(a.seen) || 0) || String(a.name || '').localeCompare(String(b.name || ''), 'ko'));
   const box = h('details', { class: 'recips-box', open: openBatches.has(g.batch), ontoggle: (e) => { if (e.target.open) openBatches.add(g.batch); else openBatches.delete(g.batch); } },
     h('summary', { class: 'recips-sum' },
-      h('span', { class: 'meta small' }, h('span', { text: `봇에 닿음 ${got}명` }), h('span', { text: `✅ 확인 ${seen}명` })),
+      h('span', { class: 'meta small' }, h('span', { text: `${g.batch.startsWith('s') ? '앱' : '봇'}에 닿음 ${got}명` }), h('span', { text: `✅ 확인 ${seen}명` })),
       h('span', { class: 'recips-more small' }, h('span', { class: 'when-closed', text: `받은 사람 ${n}명 보기` }), h('span', { class: 'when-open', text: '접기' }), h('span', { class: 'chev', 'aria-hidden': 'true', text: '›' }))),
     h('ul', { class: 'recips' }, rows.map((x) => { const [label, tone] = msgState(x); return h('li', null, h('span', { class: 'recip-name', text: x.name || 'DJ' }), h('span', { class: 'chip ' + tone, text: label })); })));
   return h('article', { class: 'card msg-card batch' + (seen === n && n ? ' sent' : '') },
     h('div', { class: 'card-top' }, h('b', { class: 'who-s', text: `📢 전체 (${n}명)` }), h('span', { class: 'chip blue', text: '모두에게' })),
     batchBody(g),
     h('div', { class: 'slim-row' },
-      meta('muted small', [`보냄 ${when(g.created)}`, got < n ? `${n - got}명은 먼치킨을 켜면 떠요` : '']),
+      meta('muted small', [`보냄 ${when(g.created)}`, got < n ? `${n - got}명은 아직 받지 않았어요` : '']),
       h('button', { class: 'btn small', type: 'button', disabled: !!acting, text: busy ? '지우는 중…' : '지우기', 'aria-label': `${n}명에게 보낸 전체 메시지 지우기`, onclick: () => delBatch(g) })),
     box);
 }
@@ -836,7 +836,7 @@ async function delMsg(x) {
 async function delBatch(g) {
   if (acting) return;
   const yes = await ask({ title: '전체 메시지를 지울까요?', ok: '모두 지우기', danger: true, cancel: '닫기',
-    lines: [`${g.rows.length}명에게 ${when(g.created)} 보낸 전체 메시지예요.`, '받은 분들 봇의 알림칸에서 모두 사라져요. 되돌릴 수 없어요.'] });
+    lines: [`${g.rows.length}명에게 ${when(g.created)} 보낸 전체 메시지예요.`, '받은 분들의 앱에서 사라져요. 되돌릴 수 없어요.'] });
   if (!yes) return;
   acting = { id: 'batch' + g.batch, kind: 'del' };
   render();

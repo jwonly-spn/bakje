@@ -329,10 +329,10 @@ async function memberRow(id: string) {
 const MSG_KEEP = 7 * DAY, MSG_DROP = 30 * DAY, MSG_MAX = 500;
 const MSG_NONE = '메시지를 찾을 수 없어요.';
 // 전체 메시지(v18): 받는 사람마다 한 줄씩 넣고(fan-out) 같은 묶음 번호 batch('b' + 11자)를 적는다 — 봇·spoon-link 는 한 사람 메시지와 똑같이 받는다. batch null = 한 사람에게 보낸 것.
-const BATCH_RE = /^b[a-z2-9]{11}$/;
-// 받는 사람: 봇 기기 줄(bj_member_devices program 'bot')이 있는 회원 — 운영자(is_admin)·막힌 회원(state 가 active 아님)은 빼고, 한 사람에 한 번. 주소가 너무 길어지지 않게 100명씩 묻는다.
-async function allRecipients() {
-  const devs: any[] = await q(db.from('bj_member_devices').select('member').eq('program', 'bot').limit(10000));
+// b는 기존 봇 전용, s는 봇과 무무 공통. 예전 화면에서 보낸 글의 대상은 넓히지 않는다.
+const BATCH_RE = /^[bs][a-z2-9]{11}$/;
+async function allRecipients(both: boolean) {
+  const devs: any[] = await q(db.from('bj_member_devices').select('member').in('program', both ? ['bot','studio'] : ['bot']).limit(10000));
   const ids = [...new Set(devs.map((d) => d.member).filter((x) => typeof x === 'string' && x))] as string[];
   const out: string[] = [];
   for (let i = 0; i < ids.length; i += 100) {
@@ -2091,6 +2091,14 @@ async function handle(req: Request, now: number) {
       if (!r?.[0]) throw fail(404, '취소할 신청을 찾을 수 없어요.');
       return { ok: true, order: orderOut(r[0]) };
     }
+    // 무무는 두 앱 공통 글만 읽는다. 봇과 같은 회원별 행을 사용해 수신·확인을 공유한다.
+    case 'op-msg-studio': {
+      const rows: any[] = await q(db.from('bj_op_messages').select('id,body,created,seen,delivered')
+        .eq('member', me.id).like('batch', 's%').gte('created', now - MSG_KEEP).order('created', {ascending:false}).limit(50));
+      const ids = rows.filter(r => r.delivered == null).map(r => r.id);
+      if (ids.length) await q(db.from('bj_op_messages').update({delivered:now}).eq('member', me.id).in('id',ids).is('delivered',null));
+      return {ok:true, msgs:rows.map(r => ({id:Number(r.id), body:r.body, at:Number(r.created), seen:r.seen == null ? null : Number(r.seen)}))};
+    }
     // 운영자 메시지 [확인했어요](v17 — 봇이 계정 세션으로): {id} → {seen}. 남의 메시지·없는 번호·지운 메시지는 404.
     //  seen 은 비어 있을 때만 채운다(조건부 update 한 번) — 그것을 채운 요청만 운영자에게 푸시(두 번 눌러도·동시에 와도 알림은 한 번).
     //  전체 메시지(batch 있음, v18)는 seen 만 적고 푸시는 보내지 않는다(수십 명이 확인할 때마다 알림이 오면 시끄러움 — 운영자 앱 목록에서 본다).
@@ -2365,11 +2373,13 @@ async function handle(req: Request, now: number) {
     }
     // 전체 메시지 보내기(v18): {body} → {batch, count}. 받는 사람(allRecipients)마다 한 줄씩, 같은 batch·같은 때. 받는 사람이 없으면 400.
     //  500명씩 넣는다(그보다 적으면 한 번에 — 다 들어가거나 하나도 안 들어감).
-    case 'ops-msg-send-all': {
+    case 'ops-msg-send-all':
+    case 'ops-msg-send-both': {
       const body = msgBody(b.body);
-      const to = await allRecipients();
-      if (!to.length) throw fail(400, '받을 회원이 없어요. 먼치킨 봇에 로그인한 회원이 있어야 보낼 수 있어요.');
-      const batch = 'b' + rid(11);
+      const both = b.action === 'ops-msg-send-both';
+      const to = await allRecipients(both);
+      if (!to.length) throw fail(400, both ? '받을 회원이 없어요. 먼치킨 봇이나 무무스튜디오에 로그인한 회원이 있어야 해요.' : '받을 회원이 없어요. 먼치킨 봇에 로그인한 회원이 있어야 보낼 수 있어요.');
+      const batch = (both ? 's' : 'b') + rid(11);
       for (let i = 0; i < to.length; i += 500) await q(db.from('bj_op_messages').insert(to.slice(i, i + 500).map((member) => ({ member, body, created: now, by_member: me.id, batch }))));
       await dropOldMsgs(now);
       return { ok: true, batch, count: to.length };

@@ -82,6 +82,7 @@ function fakeDb(seed) {
       is(c, v) { st.filters.push((r) => (r[c] ?? null) === v); return b; },
       lt(c, v) { st.filters.push((r) => r[c] != null && r[c] < v); return b; },
       gte(c, v) { st.filters.push((r) => r[c] != null && r[c] >= v); return b; },
+      like(c, v) { assert.equal(v,'s%'); st.filters.push((r) => r[c]?.startsWith('s')); return b; },
       order(c, o = {}) { st.order = [c, o.ascending !== false]; return b; },
       limit(n) { st.limit = n; return b; },
       maybeSingle() { st.single = true; return Promise.resolve().then(() => db.before?.(name, st)).then(run); },
@@ -358,6 +359,33 @@ const MORE_DEVS = [{ device: 'd4', member: 'mDj', program: 'bot', created: 1, se
 test('health: opMsgAll true', async () => {
   const s = await setup();
   assert.equal((await (await s.handler(new Request(URL_FN + '/health'))).json()).opMsgAll, true);
+});
+
+test('두 앱 전체 발송은 회원별 한 건, 무무는 본인에게 온 새 전체 글만 받고 확인을 공유한다', async () => {
+  const s = await setup({ devices: MORE_DEVS });
+  for (const who of ['mDj','mBan','mStu']) assert.equal((await s.call(who,'ops-msg-send-both',{body:'공지'})).status,403);
+  assert.equal((await s.call(null,'op-msg-studio')).status,401);
+  assert.equal((await s.call('mBan','op-msg-studio')).status,403);
+  const {batch,count} = ok(await s.call('mOp','ops-msg-send-both',{body:'두 앱 안내'}));
+  assert.equal(count,3);
+  const rows = s.T.bj_op_messages;
+  assert.deepEqual(rows.map(x=>x.member).sort(),['mDj','mNo','mStu']);
+  const own = rows.find(x=>x.member==='mNo');
+  ok(await s.call('mOp','ops-msg-send-all',{body:'봇 전용'}));
+  ok(await s.call('mOp','ops-msg-send',{member:'mNo',body:'개인'}));
+  const list = who => s.call(who,'op-msg-studio',{member:'mNo'}).then(r=>ok(r).msgs);
+  assert.deepEqual(await list('mNo'),[{id:own.id,body:'두 앱 안내',at:NOW,seen:null}]);
+  assert.deepEqual(rows.filter(x=>x.delivered).map(x=>x.id),[own.id]);
+  assert.deepEqual(await list('mBare'),[]);
+  assert.equal((await list('mStu')).length,1);
+  ok(await s.call('mNo','op-msg-seen',{id:own.id}));
+  assert.equal((await list('mNo'))[0].seen,NOW);
+  assert.equal(s.pushes.length,0);
+  s.setNow(NOW + 8*DAY);
+  assert.deepEqual(await list('mStu'),[]);
+  s.setNow(NOW);
+  ok(await s.call('mOp','ops-msg-del',{batch}));
+  assert.deepEqual(await list('mNo'),[]);
 });
 
 test('ops-msg-send-all: 운영자만(보통 회원·막힌 회원 403 · 로그인 안 함 401) — 아무것도 안 들어감', async () => {
