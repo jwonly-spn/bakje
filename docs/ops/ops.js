@@ -1,4 +1,5 @@
 // 추억앨범 · 입금 확인(운영자 앱) — 아이폰 홈 화면에 추가해서 쓴다. 푸시 알림은 홈 화면 앱에서만 된다(iOS 16.4+).
+// "무무 공지" 탭(2026-12-21): 무무스튜디오 주요공지 쓰기·고치기·사진·지우기·고정 — 함수 bakje-notices.
 // 서버: bakje(회원 로그인) · bakje-billing(입금 목록·확인·알림 기기 · "회원" 탭 — 회원 목록·먼치킨 엠베서더 주기·풀기, 2026-11-28 · 이용권 선물 ops-gift — 합침 고침 라운드 1) · 자동 갱신 한눈에·대신 끄기("처리한 것" 맨 위 — 정기결제, 2026-12-07 합침). 세션은 이 앱 저장소(localStorage)에만.
 'use strict';
 const SB = 'https://aksegkhhugqvvaidgvro.supabase.co/functions/v1/';
@@ -21,10 +22,10 @@ const ls = {
 };
 // 화면(탭) — 주소 끝 #msgs 처럼 열면 그 화면부터(운영자 메시지 확인 알림을 누르면 /ops/#msgs, 2026-11-28)
 // 베타 탭은 2026-12-09 없앰(사용자 "베타테스터 신청도 전부 없애고" — 추억앨범은 12월 31일까지 누구나 무료) · 옛 #beta 주소는 확인할 것으로
-const TABS = { wait: '확인할 것', done: '처리한 것', mem: '회원', msgs: '보낸 메시지', set: '설정' };
+const TABS = { wait: '확인할 것', done: '처리한 것', mem: '회원', msgs: '보낸 메시지', news: '무무 공지', set: '설정' };
 const tabOfHash = () => { const k = location.hash.slice(1); return Object.hasOwn(TABS, k) ? k : 'wait'; };
 const S = { session: ls.get('ops_session'), me: null, tab: tabOfHash(), data: null, busy: false, devices: null, members: null, membersErr: '', mFilter: 'all', mQuery: '',
-  msgs: null, msgsErr: '', drafts: {}, subs: null };
+  msgs: null, msgsErr: '', drafts: {}, subs: null, news: null, newsErr: '' };
 
 // ---------- 작은 도구 ----------
 // 안내 글 줄바꿈(2026-11-23 사용자 "글들이 줄바꿈 없이 난해해 보여"): 글은 그대로 두고 한글 문장 끝(. ? !) 뒤 빈칸에서 줄을 나눈다.
@@ -56,7 +57,8 @@ const ICONS = {
   mem: ['M9 4.8a3.2 3.2 0 1 0 0 6.4a3.2 3.2 0 1 0 0-6.4z', 'M3 19.2c.5-3.2 2.9-5.2 6-5.2s5.5 2 6 5.2', 'M16.3 6.4a2.6 2.6 0 1 1 0 5.2', 'M17.2 14.2c2.1.3 3.5 1.9 3.9 4.6'],
   msgs: ['M5.5 5.5h13a2.5 2.5 0 0 1 2.5 2.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16V8a2.5 2.5 0 0 1 2.5-2.5z', 'M3.6 7.4l8.4 6.1 8.4-6.1'],
   set: ['M4 7h9', 'M18 7h2', 'M4 17h3', 'M12 17h8', 'M15.5 4.8a2.2 2.2 0 1 0 0 4.4a2.2 2.2 0 1 0 0-4.4z', 'M9.5 14.8a2.2 2.2 0 1 0 0 4.4a2.2 2.2 0 1 0 0-4.4z'],
-  refresh: ['M19.5 12a7.5 7.5 0 1 1-2.2-5.3', 'M19.8 4.2v4.6h-4.6']
+  refresh: ['M19.5 12a7.5 7.5 0 1 1-2.2-5.3', 'M19.8 4.2v4.6h-4.6'],
+  news: ['M4 10v4a1 1 0 0 0 1 1h2l6 4V5L7 9H5a1 1 0 0 0-1 1z', 'M16.5 9.2a3.6 3.6 0 0 1 0 5.6', 'M19 6.8a7 7 0 0 1 0 10.4']
 };
 function icon(name) {
   const NS = 'http://www.w3.org/2000/svg';
@@ -168,7 +170,7 @@ function render() {
   if (!standalone() && isIOS() && !ls.get('ops_skip_install')) return app.append(installView());
   if (!S.session) return app.append(loginView());
   document.body.classList.add('tabs-on');
-  const view = { wait: waitView, done: doneView, mem: membersView, msgs: msgsView }[S.tab] || settingsView;
+  const view = { wait: waitView, done: doneView, mem: membersView, msgs: msgsView, news: newsView }[S.tab] || settingsView;
   app.append(header(), view(), tabs());
   refocus();
 }
@@ -189,6 +191,7 @@ function go(key) {
   if (!same) scrollTo(0, 0);
   if (key === 'mem') loadMembers().then(render);
   if (key === 'msgs') loadMsgs().then(render);
+  if (key === 'news') loadNews().then(render);
 }
 addEventListener('hashchange', () => { const k = tabOfHash(); if (k !== S.tab) go(k); });
 
@@ -252,7 +255,7 @@ function tabs() {
     h('span', { class: 'tab-ico' }, icon(key), count ? h('span', { class: 'badge', 'aria-hidden': 'true', text: count > 99 ? '99+' : String(count) }) : null),
     h('span', { class: 'tab-label', text: label }));
   return h('nav', { class: 'tabbar', 'aria-label': '화면 고르기' },
-    h('div', { class: 'tabbar-in' }, tab('wait', '확인할 것', n), tab('done', '처리한 것'), tab('mem', '회원'), tab('msgs', '메시지')));
+    h('div', { class: 'tabbar-in' }, tab('wait', '확인할 것', n), tab('done', '처리한 것'), tab('mem', '회원'), tab('msgs', '메시지'), tab('news', '무무 공지')));
 }
 
 function waitView() {
@@ -864,6 +867,254 @@ function loadMsgs() {
   return msgsLoading;
 }
 
+// ---------- 무무 공지(2026-12-21 지원 님 "공지사항 내가 직접 쓰고 고치고 사진도 넣고 삭제할 수 있고 고정도 할 수 있게 해줘" → "아니 공지 https://xn--hu5bi2af5y.com/ops/여기서 되게하라고") ----------
+//  무무스튜디오 "주요공지" 메뉴의 글을 여기서 쓰고·고치고·사진 넣고·지우고·고정해요. 서버 = 함수 bakje-notices(운영자만 · bj_members.is_admin).
+//  무무 앱은 표 jl_mumu_notices 를 30분마다 바로 읽어요(앱 업데이트 없음). 0.1.13 이하 앱은 먼치킨홈 정적 파일을 읽어요(먼치킨홈 저장소 30분 자동 맞춤).
+//  사진: 이 폰에서 줄여서(긴 변 1600px JPEG · 위치 정보 빠짐, GIF 는 그대로) 서명 주소로 올리고, 글자 커서 자리에 [사진: 주소] 한 줄을 넣어요.
+//  쓰는 중인 글은 1분마다 다시 그려도·다른 탭에 다녀와도 그대로(newsEd 한 덩이를 붙였다 뗐다).
+const KEY = 'sb_publishable_45cIqG4dGLSlev-rmNiVDg_uG8szVzD';   // 공개 키(사진 올리기 서명 주소에 같이 보냄 — 비밀 아님)
+const STORE = 'https://aksegkhhugqvvaidgvro.supabase.co/storage/v1/object/';
+const N_BUCKET = 'mumu-notices', N_PUBLIC = STORE + 'public/' + N_BUCKET + '/';
+const N_MAX_TITLE = 80, N_MAX_BODY = 4000, N_MAX_PHOTOS = 20, N_SIDE = 1600, N_FILE = 5 * 1024 * 1024;
+const N_PHOTO_LINE = /^\[사진\s*:\s*(\S+?)\s*\]$/;
+const N_PHOTO_PATH = /^(?!.*\.\.)(?!\/)[A-Za-z0-9][A-Za-z0-9._/-]{0,199}\.(?:png|jpe?g|webp|gif)$/i;
+const news = (action, extra = {}) => call('bakje-notices', { action, ...extra });
+let newsEd = null;   // 쓰는 중인 글 { el, id, dirty }
+const koreaToday = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+const nDay = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); return m ? `${+m[1] === +koreaToday().slice(0, 4) ? '' : m[1] + '년 '}${+m[2]}월 ${+m[3]}일` : ''; };
+// 사진 줄 주소 → 보여 줄 주소(공지 사진 버킷 · 먼치킨.com/mumu/ 아래 그림만 — 무무 앱과 같은 규칙), 아니면 null
+function nPhotoSrc(raw) {
+  let p = String(raw || '').trim();
+  if (p.startsWith(N_PUBLIC)) return N_PHOTO_PATH.test(p.slice(N_PUBLIC.length)) ? p : null;
+  for (const o of ['https://xn--s22bu18a0ub.com/mumu/', 'https://먼치킨.com/mumu/']) if (p.startsWith(o)) { p = p.slice(o.length); break; }
+  if (/^[a-z]+:/i.test(p) || p.startsWith('//')) return null;
+  return N_PHOTO_PATH.test(p) ? 'https://xn--s22bu18a0ub.com/mumu/' + p : null;
+}
+const nPhotoCount = (body) => String(body || '').split('\n').filter((l) => N_PHOTO_LINE.test(l.trim())).length;
+// 문장 끝(. ? !) 뒤에 글이 이어지면 줄을 바꿔요 — 사진 줄은 그대로
+const nBreak = (text) => String(text || '').split('\n').map((l) => N_PHOTO_LINE.test(l.trim()) ? l : l.replace(/([.?!…]+["')\]」』]*)[ \t]+(?=\S)/g, '$1\n')).join('\n');
+// 본문 → 미리 보기 덩이(무무 앱 게시판과 같은 규칙: 빈 줄로 문단, 사진 줄은 사진, 틀린 사진 줄은 빠짐)
+function nBlocks(body) {
+  const out = [];
+  for (const para of String(body || '').replace(/\r\n?/g, '\n').split(/\n\s*\n/)) {
+    let lines = [];
+    for (const raw of para.split('\n')) {
+      const line = raw.trim();
+      if (!line) continue;
+      const m = N_PHOTO_LINE.exec(line);
+      if (!m) { lines.push(line); continue; }
+      if (lines.length) out.push({ text: lines });
+      lines = [];
+      const src = nPhotoSrc(m[1]);
+      out.push(src ? { photo: src } : { bad: line });
+    }
+    if (lines.length) out.push({ text: lines });
+  }
+  return out;
+}
+const nShow = (src) => (window.__bjMockPhoto ? window.__bjMockPhoto(src) : src);   // 미리 보기(가짜 서버)에서만 바꿈
+function nChips(n) {
+  return [n.pinned ? h('span', { class: 'chip blue', text: '📌 고정' }) : null,
+    n.important ? h('span', { class: 'chip red', text: '중요' }) : null,
+    n.until ? h('span', { class: 'chip gray', text: `${nDay(n.until)}까지` }) : null];
+}
+let newsLoading = null;
+function loadNews() {
+  if (!S.session) return Promise.resolve(false);
+  if (newsLoading) return newsLoading;
+  newsLoading = (async () => {
+    try { S.news = (await news('list')).notices || []; S.newsErr = ''; return true; }
+    catch (err) { S.newsErr = err.message; if (S.tab === 'news' && err.status !== 401) toast(err.message, true); return false; }
+    finally { newsLoading = null; }
+  })();
+  return newsLoading;
+}
+function newsView() {
+  if (newsEd) return newsEd.el;
+  const list = S.news;
+  if (!list) return S.newsErr
+    ? h('div', { class: 'empty' }, h('p', { text: S.newsErr }), h('button', { class: 'link', type: 'button', text: '다시 불러오기', onclick: () => loadNews().then(render) }))
+    : h('p', { class: 'empty', text: '불러오는 중이에요…' });
+  return h('section', { class: 'news' },
+    h('div', { class: 'beta-head' },
+      h('b', { class: 'beta-title', text: '무무스튜디오 주요공지' }),
+      h('p', { class: 'muted small', lines: '여기서 올리면 무무스튜디오 주요공지 메뉴에 30분 안에 보여요. 고정한 글은 맨 위에 있어요.' }),
+      h('button', { class: 'btn primary wide', type: 'button', text: '✏️ 새 공지 쓰기', onclick: () => editNews(null) })),
+    list.length ? h('div', { class: 'list' }, list.map(newsCard)) : h('div', { class: 'empty' }, h('p', { text: '아직 쓴 공지가 없어요.' })));
+}
+function newsCard(n) {
+  const busy = acting?.id === 'news' + n.id;
+  const text = n.body.split('\n').filter((l) => l.trim() && !N_PHOTO_LINE.test(l.trim())).join('\n');
+  const photos = nPhotoCount(n.body);
+  return h('article', { class: 'card news-card' + (n.pinned ? ' pinned' : '') },
+    h('div', { class: 'card-top' }, h('span', { class: 'news-chips' }, nChips(n)), h('span', { class: 'muted small', text: nDay(n.date) })),
+    h('b', { class: 'news-title', text: n.title }),
+    text ? h('p', { class: 'news-snip', text }) : null,
+    photos ? h('p', { class: 'muted small', text: `🖼️ 사진 ${photos}장` }) : null,
+    h('div', { class: 'card-btns three' },
+      h('button', { class: 'btn small', type: 'button', disabled: !!acting, text: '고치기', onclick: () => editNews(n) }),
+      h('button', { class: 'btn small tonal', type: 'button', disabled: !!acting, 'aria-pressed': String(n.pinned), text: busy && acting.kind === 'pin' ? '바꾸는 중…' : n.pinned ? '고정 풀기' : '고정', onclick: () => pinNews(n) }),
+      h('button', { class: 'btn small', type: 'button', disabled: !!acting, text: busy && acting.kind === 'del' ? '지우는 중…' : '지우기', 'aria-label': `"${n.title}" 공지 지우기`, onclick: () => delNews(n) })));
+}
+async function pinNews(n) {
+  if (acting) return;
+  const want = !n.pinned;
+  acting = { id: 'news' + n.id, kind: 'pin' };
+  render();
+  try { await news('pin', { id: n.id, pinned: want }); await loadNews(); toast(want ? '맨 위에 고정했어요' : '고정을 풀었어요'); }
+  catch (err) { toast(err.message, true); }
+  finally { acting = null; render(); }
+}
+async function delNews(n) {
+  if (acting) return;
+  const yes = await ask({ title: '이 공지를 지울까요?', ok: '지우기', danger: true, cancel: '닫기',
+    lines: [`"${n.title}"`, '무무스튜디오 주요공지에서 사라져요.'] });
+  if (!yes) return;
+  acting = { id: 'news' + n.id, kind: 'del' };
+  render();
+  try { await news('delete', { id: n.id }); if (S.news) S.news = S.news.filter((x) => x.id !== n.id); toast('공지를 지웠어요'); }
+  catch (err) { toast(err.message, true); }
+  finally { acting = null; render(); }
+}
+// 사진 줄이기(자르지 않음 · 위치 정보 빠짐)
+async function nShrink(file) {
+  if (!/^image\//.test(file.type) && !/\.(jpe?g|png|webp|gif|heic|heif)$/i.test(file.name)) throw new Error('사진 파일만 넣을 수 있어요.');
+  if (file.type === 'image/gif') { if (file.size > N_FILE) throw new Error('GIF 는 5MB 까지예요.'); return file; }
+  let img;
+  try { img = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch {
+    img = await new Promise((ok, no) => { const i = new Image(), u = URL.createObjectURL(file); i.onload = () => { URL.revokeObjectURL(u); ok(i); }; i.onerror = () => { URL.revokeObjectURL(u); no(new Error('이 사진은 열 수 없어요. 다른 사진으로 해 주세요.')); }; i.src = u; });
+  }
+  const w0 = img.width || img.naturalWidth, h0 = img.height || img.naturalHeight, k = Math.min(1, N_SIDE / Math.max(w0, h0));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w0 * k)); c.height = Math.max(1, Math.round(h0 * k));
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+  img.close?.();
+  for (const q of [0.86, 0.75, 0.6]) { const b = await new Promise((r) => c.toBlob(r, 'image/jpeg', q)); if (b && b.size <= N_FILE) return b; }
+  throw new Error('사진이 너무 커요. 다른 사진으로 해 주세요.');
+}
+async function nPut(up, blob) {
+  let r;
+  try {
+    r = await fetch(`${STORE}upload/sign/${N_BUCKET}/${up.path}?token=${encodeURIComponent(up.token)}`, { method: 'PUT', body: blob,
+      headers: { apikey: KEY, 'Content-Type': blob.type, 'cache-control': 'max-age=31536000', 'x-upsert': 'false' } });
+  } catch { throw new Error('사진을 올리지 못했어요. 인터넷 연결을 확인해 주세요.'); }
+  if (!r.ok) throw new Error(`사진을 올리지 못했어요 (${r.status}). 다시 해 주세요.`);
+}
+function closeNews() { newsEd = null; render(); scrollTo(0, 0); }
+function editNews(n) {
+  const ed = { id: n?.id || null, dirty: false };
+  const title = h('input', { class: 'field', type: 'text', maxlength: String(N_MAX_TITLE), autocomplete: 'off', placeholder: '예: 0.1.14 업데이트 안내', 'data-keep': 'n-title', id: 'n-title' });
+  title.value = n?.title || '';
+  const body = h('textarea', { class: 'field news-body', rows: '12', maxlength: String(N_MAX_BODY), placeholder: '쉬운 말로 짧게 써 주세요.\n문장이 끝나면 줄을 바꿔요.', 'data-keep': 'n-body', id: 'n-body' });
+  body.value = n?.body || '';
+  const count = h('span', { class: 'muted small', 'aria-live': 'polite' });
+  const pin = h('input', { type: 'checkbox', id: 'n-pin' }); pin.checked = n?.pinned === true;
+  const imp = h('input', { type: 'checkbox', id: 'n-imp' }); imp.checked = n?.important === true;
+  const until = h('input', { class: 'field', type: 'date', id: 'n-until', min: n?.date || koreaToday(), 'aria-label': '보이는 마지막 날' }); until.value = n?.until || '';
+  const file = h('input', { type: 'file', accept: 'image/*', multiple: true, class: 'sr-only', tabindex: '-1', 'aria-hidden': 'true' });
+  const err = h('p', { class: 'error', role: 'alert' });
+  const preview = h('div', { class: 'news-preview', hidden: true });
+  let caret = null;
+  for (const ev of ['input', 'keyup', 'click', 'select', 'blur']) body.addEventListener(ev, () => { caret = body.selectionEnd; });
+  function changed() {
+    ed.dirty = true;
+    const p = nPhotoCount(body.value);
+    count.textContent = `${body.value.length.toLocaleString()} / ${N_MAX_BODY.toLocaleString()}자 · 사진 ${p} / ${N_MAX_PHOTOS}장`;
+    count.classList.toggle('over', body.value.length > N_MAX_BODY || p > N_MAX_PHOTOS);
+    if (!preview.hidden) drawPreview();
+  }
+  function drawPreview() {
+    const kids = [];
+    for (const b of nBlocks(body.value)) {
+      if (b.photo) { const img = h('img', { class: 'news-photo', src: nShow(b.photo), alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }); img.addEventListener('error', () => img.replaceWith(h('p', { class: 'error', text: '사진을 불러오지 못했어요. 앱에서도 이 사진은 빠져요.' })), { once: true }); kids.push(img); }
+      else if (b.bad) kids.push(h('p', { class: 'error', text: `이 사진 줄은 앱에 안 보여요: ${b.bad}` }));
+      else kids.push(h('p', null, b.text.flatMap((l, i) => (i ? [h('br'), l] : [l]))));
+    }
+    preview.replaceChildren(
+      h('p', { class: 'muted small', text: '무무스튜디오에서 이렇게 보여요' }),
+      h('div', { class: 'card-top' }, h('span', { class: 'news-chips' }, nChips({ pinned: pin.checked, important: imp.checked, until: until.value })), h('span', { class: 'muted small', text: nDay(n?.date || koreaToday()) })),
+      h('b', { class: 'news-title', text: title.value.trim() || '(제목)' }),
+      h('div', { class: 'news-text' }, kids.length ? kids : h('p', { class: 'muted', text: '(글이 아직 없어요)' })));
+  }
+  for (const x of [title, body]) x.addEventListener('input', changed);
+  for (const x of [pin, imp, until]) x.addEventListener('change', changed);
+  changed(); ed.dirty = false;
+  function insertLine(line) {
+    const v = body.value, at = caret === null ? v.length : Math.min(caret, v.length);
+    const before = v.slice(0, at), after = v.slice(at);
+    const pre = before && !before.endsWith('\n') ? '\n' : '', post = after.startsWith('\n') ? '' : '\n';
+    body.value = before + pre + line + post + after;
+    caret = (before + pre + line + post).length;
+    changed();
+  }
+  const photoBtn = h('button', { class: 'btn small', type: 'button', text: '🖼️ 사진 넣기', onclick: () => file.click() });
+  file.addEventListener('change', async () => {
+    const files = [...file.files];
+    file.value = '';
+    if (!files.length || photoBtn.disabled) return;
+    photoBtn.disabled = true; err.textContent = '';
+    let done = 0;
+    try {
+      for (const f of files) {
+        if (nPhotoCount(body.value) >= N_MAX_PHOTOS) throw new Error(`사진은 한 글에 ${N_MAX_PHOTOS}장까지예요.`);
+        photoBtn.textContent = files.length > 1 ? `올리는 중 ${done + 1}/${files.length}` : '올리는 중…';
+        const blob = await nShrink(f);
+        const { upload } = await news('photo', { type: blob.type });
+        await nPut(upload, blob);
+        insertLine(`[사진: ${upload.publicUrl}]`);
+        done++;
+      }
+      toast(done > 1 ? `사진 ${done}장을 넣었어요` : '사진을 넣었어요');
+    } catch (e) { err.textContent = e.message; }
+    finally { photoBtn.disabled = false; photoBtn.textContent = '🖼️ 사진 넣기'; }
+  });
+  const prevBtn = h('button', { class: 'btn small', type: 'button', text: '👀 미리 보기', 'aria-expanded': 'false', onclick: () => {
+    const open = preview.hidden; preview.hidden = !open;
+    prevBtn.setAttribute('aria-expanded', String(open)); prevBtn.textContent = open ? '미리 보기 닫기' : '👀 미리 보기';
+    if (open) { drawPreview(); preview.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+  } });
+  const tidyBtn = h('button', { class: 'btn small', type: 'button', text: '↵ 문장마다 줄 바꾸기', onclick: () => { const v = nBreak(body.value); if (v !== body.value) { body.value = v; changed(); } } });
+  const save = h('button', { class: 'btn primary wide', type: 'button', text: n ? '고친 내용 저장' : '공지 올리기', onclick: async () => {
+    if (save.disabled) return;
+    err.textContent = '';
+    if (!title.value.trim()) { title.focus(); err.textContent = '제목을 적어 주세요.'; return; }
+    if (body.value.length > N_MAX_BODY) { body.focus(); err.textContent = `글은 ${N_MAX_BODY}자까지예요.`; return; }
+    if (until.value && until.value < (n?.date || koreaToday())) { err.textContent = '보이는 마지막 날이 글 날짜보다 앞이에요.'; return; }
+    save.disabled = true; save.textContent = '저장하는 중…';
+    try {
+      const req = { title: title.value, body: body.value, important: imp.checked, pinned: pin.checked, until: until.value || null };
+      if (n) Object.assign(req, { id: n.id, date: n.date });
+      await news('save', req);
+      newsEd = null;
+      await loadNews();
+      toast(n ? '고친 내용을 저장했어요' : '공지를 올렸어요');
+      render(); scrollTo(0, 0);
+    } catch (e) { err.textContent = e.message; save.disabled = false; save.textContent = n ? '고친 내용 저장' : '공지 올리기'; }
+  } });
+  const back = async () => {
+    if (ed.dirty && !await ask({ title: '쓰던 글을 버릴까요?', lines: ['저장하지 않은 글은 사라져요.'], ok: '버리기', danger: true, cancel: '계속 쓰기' })) return;
+    closeNews();
+  };
+  const check = (input, label, hint) => h('label', { class: 'news-check', for: input.id }, input, h('span', null, h('b', { text: label }), h('span', { class: 'muted small', text: hint })));
+  ed.el = h('section', { class: 'news news-edit' },
+    h('div', { class: 'slim-row news-edit-head' }, h('b', { class: 'beta-title', text: n ? '공지 고치기' : '새 공지 쓰기' }), h('button', { class: 'btn small', type: 'button', text: '목록으로', onclick: back })),
+    h('div', { class: 'card' },
+      h('label', { class: 'news-label', for: 'n-title', text: '제목' }), title,
+      h('div', { class: 'slim-row' }, h('label', { class: 'news-label', for: 'n-body', text: '글' }), count), body,
+      h('div', { class: 'news-tools' }, photoBtn, tidyBtn, prevBtn), file,
+      h('p', { class: 'muted small', lines: '사진은 글자 커서가 있는 자리에 한 줄로 들어가요. [사진: …] 줄을 지우면 그 사진도 빠져요.' }),
+      check(pin, '📌 맨 위에 고정', '목록 맨 위에 늘 보여요.'),
+      check(imp, '중요 표시', '‘중요’ 표시가 붙어요.'),
+      h('label', { class: 'news-label', for: 'n-until', text: '보이는 마지막 날 (비워 두면 계속 보여요)' }), until),
+    preview, err, save);
+  newsEd = ed;
+  render(); scrollTo(0, 0);
+  if (!n) title.focus({ preventScroll: true });
+}
+addEventListener('beforeunload', (e) => { if (newsEd?.dirty) { e.preventDefault(); e.returnValue = ''; } });
+
 // ---------- 데이터 ----------
 let loading = null;
 async function load(manual = false) {
@@ -880,7 +1131,8 @@ async function load(manual = false) {
         catch (err) { if (err.status !== 401) toast(err.message, true); return false; }
       })(),
       S.tab === 'mem' ? loadMembers() : true,
-      S.tab === 'msgs' ? loadMsgs() : true]);
+      S.tab === 'msgs' ? loadMsgs() : true,
+      S.tab === 'news' ? loadNews() : true]);
     if (manual && ok) toast('새로 불러왔어요');
     loading = null;
     render();
@@ -898,7 +1150,7 @@ async function loadDevices() {
   if (S.tab === 'set') render();
 }
 function signOut() {
-  S.session = null; S.me = null; S.data = null; S.subs = null; S.devices = null; S.members = null; S.membersErr = ''; S.msgs = null; S.msgsErr = ''; S.drafts = {};
+  S.session = null; S.me = null; S.data = null; S.subs = null; S.devices = null; S.members = null; S.membersErr = ''; S.msgs = null; S.msgsErr = ''; S.drafts = {}; S.news = null; S.newsErr = ''; newsEd = null;
   ls.set('ops_session', null);
   render();
 }

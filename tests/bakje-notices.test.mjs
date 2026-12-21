@@ -19,7 +19,7 @@ function fake() {
     async signUpload(path) { return {signedUrl: 'https://x.supabase.co/storage/v1/object/upload/sign/mumu-notices/' + path + '?token=t', token: 't'}; }
   };
   const run = handler(api, {now: () => NOW});
-  const call = async (token, body, origin = 'https://xn--s22bu18a0ub.com') => {
+  const call = async (token, body, origin = 'https://xn--hu5bi2af5y.com') => {
     const res = await run(new Request('https://fake.invalid/', {method: 'POST', headers: {'x-bj-session': token, origin}, body: typeof body === 'string' ? body : JSON.stringify(body)}));
     return {...await res.json(), status: res.status, cors: res.headers.get('access-control-allow-origin')};
   };
@@ -82,9 +82,10 @@ test('사진 올리기 주소: 그림 종류만 · 버킷 안 경로 · 공개 �
   assert.equal((await call(USER, {action: 'photo', type: 'image/jpeg'})).status, 403);
 });
 
-test('CORS 는 먼치킨.com 만', async () => {
+test('CORS 는 운영자 앱(한이준.com) 만', async () => {
   const {call} = fake();
-  assert.equal((await call(ADMIN, {action: 'me'})).cors, 'https://xn--s22bu18a0ub.com');
+  assert.equal((await call(ADMIN, {action: 'me'})).cors, 'https://xn--hu5bi2af5y.com');
+  assert.equal((await call(ADMIN, {action: 'me'}, 'https://xn--s22bu18a0ub.com')).cors, null);
   assert.equal((await call(ADMIN, {action: 'me'}, 'https://evil.example')).cors, null);
   assert.equal(koreaDay(Date.parse('2026-12-20T15:30:00Z')), '2026-12-21');
 });

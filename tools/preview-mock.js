@@ -155,6 +155,8 @@
   if (OPS && (!st.ops || st.ops.kind !== kind)) st.ops = opsSeed();
   window.__bjOps = st.ops;
 
+  // 무무 공지 미리 보기의 사진(<img>)은 fetch 를 타지 않으니, 버킷 주소를 이 PC 그림으로 바꿔 실제 서버에 닿지 않게(ops.js nShow)
+  window.__bjMockPhoto = (src) => (String(src).startsWith(SB + '/storage/v1/object/public/mumu-notices/') ? '/bakje/ops/icon-512.png' : src);
   const real = window.fetch.bind(window);
   window.fetch = async (url, init = {}) => {
     const u = String(url instanceof Request ? url.url : url);
@@ -171,6 +173,35 @@
     if (path.endsWith('/bakje/sso-check')) return reply({ ok: true, has: true });   // 로그인 이어 주기는 건너뜀(서버 주소로 넘어가지 않게)
     if (path.endsWith('/bakje/visit')) return reply({ ok: true, today: 12, total: 345 });
     if (path.endsWith('/bakje-social/notes')) return reply({ ok: true, notes: [] });
+    // 무무 공지(운영자 앱 "무무 공지" 탭, 2026-12-21): bakje-notices 답 모양 그대로 · 사진 올리기는 받은 척만, 보기는 앱 아이콘 그림
+    if (path.includes('/storage/v1/object/upload/sign/mumu-notices/')) return reply({ Key: 'mumu-notices/mock' });
+    if (path.includes('/storage/v1/object/public/mumu-notices/')) return real('icon-512.png');
+    if (path.endsWith('/bakje-notices')) {
+      if (!sess) return reply({ ok: false, error: '다시 로그인해 주세요.' }, 401);
+      let rows;
+      try { rows = JSON.parse(sessionStorage.getItem('mock_notices') || 'null'); } catch { rows = null; }
+      const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+      rows ||= [
+        { id: '20261221-hello1', date: today, title: '주요공지를 운영자 앱에서 써요', body: '이제 이 앱에서 공지를 쓰면 무무스튜디오에 바로 보여요.\n앱 업데이트는 필요 없어요.', important: false, pinned: true, program: 'studio', until: null },
+        { id: '20261220-check2', date: '2026-12-20', title: '방송 전에 마이크를 확인해 주세요', body: '방송을 켜기 전에 마이크 연결을 먼저 확인해 주세요.', important: true, pinned: false, program: 'studio', until: '2026-12-31' }];
+      const keep = () => sessionStorage.setItem('mock_notices', JSON.stringify(rows));
+      const sorted = () => rows.filter((r) => !r.deleted).sort((a, c) => (c.pinned - a.pinned) || (c.important - a.important) || c.date.localeCompare(a.date));
+      const find = () => rows.find((r) => r.id === b.id && !r.deleted);
+      switch (b.action) {
+        case 'me': return reply({ ok: true, admin: true });
+        case 'list': return reply({ ok: true, notices: sorted() });
+        case 'save': {
+          if (!String(b.title || '').trim()) return reply({ ok: false, error: '제목을 적어 주세요.' }, 400);
+          const row = { title: b.title.trim(), body: String(b.body || '').trim(), important: b.important === true, pinned: b.pinned === true, until: b.until || null, date: b.date || today, program: 'studio' };
+          if (b.id) { const r = find(); if (!r) return reply({ ok: false, error: '없는 공지예요.' }, 404); Object.assign(r, row); keep(); return reply({ ok: true, notice: r }); }
+          const n = { id: row.date.replace(/-/g, '') + '-' + Math.random().toString(36).slice(2, 8), ...row }; rows.push(n); keep(); return reply({ ok: true, notice: n });
+        }
+        case 'pin': { const r = find(); if (!r) return reply({ ok: false, error: '없는 공지예요.' }, 404); r.pinned = b.pinned === true; keep(); return reply({ ok: true, notice: r }); }
+        case 'delete': { const r = find(); if (!r) return reply({ ok: false, error: '없는 공지예요.' }, 404); r.deleted = true; keep(); return reply({ ok: true, id: b.id }); }
+        case 'photo': { const p = `n/2026-12/mock${Math.random().toString(36).slice(2, 10)}.jpg`; return reply({ ok: true, upload: { path: p, token: 'mock', url: SB + '/storage/v1/object/upload/sign/mumu-notices/' + p, publicUrl: SB + '/storage/v1/object/public/mumu-notices/' + p } }); }
+      }
+      return reply({ ok: false, error: '글을 다시 확인해 주세요.' }, 400);
+    }
     if (path.endsWith('/bakje/member')) {
       switch (b.action) {
         case 'login': case 'ticket': return reply({ ok: true, session: TOKEN, member: st.me });

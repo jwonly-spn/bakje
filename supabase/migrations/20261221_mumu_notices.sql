@@ -1,4 +1,5 @@
--- 무무스튜디오 주요공지 — 운영자가 먼치킨.com/mumu/write.html 에서 직접 쓰고·고치고·사진 넣고·지우고·고정해요.
+-- 무무스튜디오 주요공지 — 운영자가 직접 쓰고·고치고·사진 넣고·지우고·고정해요.
+--  쓰는 곳: 운영자 앱 한이준.com/ops/ 의 "무무 공지" 탭(12/21 지원 님 "아니 공지 https://xn--hu5bi2af5y.com/ops/여기서 되게하라고").
 --  (2026-12-21 지원 님 "공지사항 내가 직접 쓰고 고치고 사진도 넣고 삭제할 수 있고 고정도 할 수 있게 해줘")
 --
 --  읽기: 누구나(공개 키) — 무무 앱이 REST 로 지운 글을 뺀 목록을 읽어요.
@@ -7,7 +8,7 @@
 --        운영자 기준 = bj_members.is_admin = true (bakje-billing info.admin 과 같은 칸).
 --  사진: 버킷 mumu-notices(공개 읽기 · 5MB · 그림만). 올리기는 함수가 만든 서명 주소로만.
 --
---  적용 순서: ① 이 파일 → ② 함수 bakje-notices 올리기(verify_jwt false) → ③ 먼치킨.com 에 write.html 올리기.
+--  적용 순서: ① 이 파일 → ② 함수 bakje-notices 올리기(verify_jwt false) → ③ 박제관 사이트(한이준.com/ops/) 올리기.
 --  되돌리기: drop table public.jl_mumu_notices; drop function public.jl_mumu_notice_admin(text);
 --            버킷은 대시보드에서 비우고 지워요.
 

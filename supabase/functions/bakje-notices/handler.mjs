@@ -1,10 +1,11 @@
 // 무무 주요공지 쓰기(2026-12-21 지원 님 "공지사항 내가 직접 쓰고 고치고 사진도 넣고 삭제할 수 있고 고정도 할 수 있게 해줘").
-//  운영자(bj_members.is_admin)만. 로그인은 먼치킨.com 회원 세션(x-bj-session) 그대로.
+//  운영자(bj_members.is_admin)만. 로그인은 운영자 앱(/ops/)의 회원 세션(x-bj-session) 그대로.
 //  api(시험에서 가짜로 바꿔요): adminOf(세션해시) · list() · get(id) · insert(row) · update(id, fields) · signUpload(path)
 //  공지 칸은 무무 앱(major-notices.cjs)이 읽는 모양과 같아요: id · date · title · body · important · pinned · program · until
 export const BUCKET = 'mumu-notices';
 export const PUBLIC_BASE = 'https://aksegkhhugqvvaidgvro.supabase.co/storage/v1/object/public/' + BUCKET + '/';
-const ORIGINS = new Set(['https://xn--s22bu18a0ub.com', 'https://www.xn--s22bu18a0ub.com', 'http://127.0.0.1:5333', 'http://localhost:5333']);
+// 쓰는 곳 = 운영자 앱 한이준.com/ops/ 하나(12/21 지원 님 "아니 공지 https://xn--hu5bi2af5y.com/ops/여기서 되게하라고") · 이 PC 미리 보기(tools/serve.mjs 5320)
+const ORIGINS = new Set(['https://xn--hu5bi2af5y.com', 'https://www.xn--hu5bi2af5y.com', 'http://127.0.0.1:5320']);
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TOKEN_RE = /^[-_A-Za-z0-9]{43}$/;
