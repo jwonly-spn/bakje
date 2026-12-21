@@ -94,7 +94,7 @@ test('SQL: 공개 쓰기 없음 · 지운 글 안 보임 · 운영자 기준 is_
   const sql = readFileSync(new URL('../supabase/migrations/20261221_mumu_notices.sql', import.meta.url), 'utf8');
   assert.match(sql, /revoke all on public\.jl_mumu_notices from public, anon, authenticated;/);
   // 공개 역할 읽기는 화면에 보일 열만(열 단위) — 표 전체 읽기 권한은 주지 않아요
-  assert.match(sql, /grant select \(id, date, title, body, important, pinned, program, until\) on public\.jl_mumu_notices to anon, authenticated;/);
+  assert.match(sql, /grant select \(id, date, title, body, important, pinned, program, until, deleted_at\) on public\.jl_mumu_notices to anon, authenticated;/);
   assert.doesNotMatch(sql, /grant select on public\.jl_mumu_notices to anon/);
   assert.match(sql, /for select to anon, authenticated using \(deleted_at is null\)/);
   assert.doesNotMatch(sql, /create policy[^;]*for (insert|update|delete|all)/i);
