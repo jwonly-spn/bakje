@@ -36,7 +36,9 @@ create trigger jl_mumu_notices_touch before update on public.jl_mumu_notices for
 
 alter table public.jl_mumu_notices enable row level security;
 revoke all on public.jl_mumu_notices from public, anon, authenticated;
-grant select on public.jl_mumu_notices to anon, authenticated;
+-- 공개 역할은 화면에 보일 열만 읽어요(쓴 사람·만든 때·지운 때는 안 보여요). 지운 글 빼기는 아래 읽기 정책이 해요 —
+--  읽는 쪽(무무 앱 major-notices.cjs · 먼치킨홈 tools/mumu-notices.mjs)은 이 열만 select 하고 deleted_at 으로 거르지 않아요(열 권한 없음 → 거르면 권한 오류).
+grant select (id, date, title, body, important, pinned, program, until) on public.jl_mumu_notices to anon, authenticated;
 grant select, insert, update on public.jl_mumu_notices to service_role;
 drop policy if exists jl_mumu_notices_read on public.jl_mumu_notices;
 create policy jl_mumu_notices_read on public.jl_mumu_notices for select to anon, authenticated using (deleted_at is null);
