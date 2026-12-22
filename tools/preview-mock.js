@@ -147,9 +147,9 @@
     billing: { bank: '토스뱅크', number: '1000-0000-0000', holder: '뉴비랩', prices: PRICE, year: YEAR, albumOpen: true },
     devices: [{ id: 'pabcdefghijk', label: 'iPhone · 2026.11.20 연결', created: now - 4 * DAY, ok: now - 3 * HOUR }],
     members: [
-      { id: 'mbamtol', nick: '밤톨', how: 'kakao', role: 'dj', admin: false, state: 'active', created: now - 20 * DAY, seen: now - 2 * HOUR, bot: true, studio: true, albums: 1, ents: { munchkin: null, album: null }, amb: null, spoon: [{ nick: '밤톨', tag: 'bamtol' }], botSeen: now - 30 * 60000 },
+      { id: 'mbamtol', nick: '밤톨', how: 'kakao', role: 'dj', admin: false, state: 'active', created: now - 20 * DAY, seen: now - 2 * HOUR, bot: true, studio: true, albums: 1, ents: { munchkin: null, album: null }, amb: null, spoon: [{ nick: '밤톨', tag: 'bamtol' }], botSeen: now - 5 * DAY, studioSeen: now - 60000, live: 'studio' },
       { id: 'mdalmuri', nick: '달무리', how: 'id', role: 'dj', admin: false, state: 'active', created: now - 12 * DAY, seen: now - 5 * HOUR, bot: true, studio: false, albums: 0, ents: { munchkin: Date.parse('2027-01-31T00:00:00+09:00'), album: null }, amb: null, spoon: [{ nick: '달무리', tag: 'dalmuri' }], botSeen: now - 3 * HOUR },
-      { id: 'mmunchi', nick: '먼치', how: 'kakao', role: 'dj', admin: false, state: 'active', created: now - 30 * DAY, seen: now - DAY, bot: true, studio: true, albums: 1, ents: { munchkin: null, album: null }, amb: { since: now - 9 * DAY, note: '' }, spoon: [], botSeen: now - DAY },
+      { id: 'mmunchi', nick: '먼치', how: 'kakao', role: 'dj', admin: false, state: 'active', created: now - 30 * DAY, seen: now - DAY, bot: true, studio: true, albums: 1, ents: { munchkin: null, album: null }, amb: { since: now - 9 * DAY, note: '' }, spoon: [], botSeen: now - 5 * DAY, studioSeen: now - 2 * HOUR },
       { id: 'mop', nick: '운영자', how: 'id', role: 'dj', admin: true, state: 'active', created: now - 60 * DAY, seen: now - 60000, bot: true, studio: true, albums: 1, ents: { munchkin: null, album: null }, amb: null, spoon: [], botSeen: now - 60000 }]
   });
   if (OPS && (!st.ops || st.ops.kind !== kind)) st.ops = opsSeed();

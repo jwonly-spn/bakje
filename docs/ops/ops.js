@@ -504,10 +504,10 @@ const mHit = (m, q) => !q || [m.nick, ...spoonOf(m).flatMap((s) => [s.nick, s.ta
 const recent = (ms) => Number(ms) > Date.now() - 7 * 86400000;
 // 마지막으로 프로그램을 쓴 때(12/22 지원 님 "무무로 방송중인데 12월 17일이 가장 최신 사용으로 나와"): 먼치킨 봇과 무무스튜디오 중 늦은 것
 const usedAt = (m) => Math.max(Number(m.botSeen) || 0, Number(m.studioSeen) || 0);
-const usedText = (m) => (usedAt(m) ? ((Number(m.studioSeen) || 0) >= (Number(m.botSeen) || 0) ? '무무 ' : '봇 ') + when(usedAt(m)) : '최근 ' + (m.seen ? when(m.seen) : '—'));
+const usedText = (m) => (m.live ? (m.live === 'studio' ? '무무로' : '봇으로') + ' 지금 방송 중' : usedAt(m) ? ((Number(m.studioSeen) || 0) >= (Number(m.botSeen) || 0) ? '무무 ' : '봇 ') + when(usedAt(m)) : '최근 ' + (m.seen ? when(m.seen) : '—'));
 function membersView() {
   // 순서(11/28 밤 사용자 "최근 봇 사용순서대로"): 봇·무무를 마지막으로 쓴 때(없으면 0) → 같으면 최근 접속 → 가입
-  const list = S.members && [...S.members].sort((a, b) => usedAt(b) - usedAt(a) || (Number(b.seen) || 0) - (Number(a.seen) || 0) || (Number(b.created) || 0) - (Number(a.created) || 0));
+  const list = S.members && [...S.members].sort((a, b) => (b.live ? 1 : 0) - (a.live ? 1 : 0) || usedAt(b) - usedAt(a) || (Number(b.seen) || 0) - (Number(a.seen) || 0) || (Number(b.created) || 0) - (Number(a.created) || 0));
   if (!list) return S.membersErr
     ? h('div', { class: 'empty' }, h('p', { text: S.membersErr }), h('button', { class: 'link', type: 'button', text: '다시 불러오기', onclick: () => loadMembers().then(render) }))
     : h('p', { class: 'empty', text: '불러오는 중이에요…' });
@@ -1221,7 +1221,18 @@ async function start() {
   await load();
   syncPush();
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.session) load(); });
+// 새 화면이 올라왔으면 저절로 새로 연다(12/22 — 휴대폰에 열어 둔 옛 화면이 그대로 남아 고친 것이 안 보였다). 글을 쓰거나 처리 중이면 다음에.
+const MY_VERSION = /ops\.js\?v=(\d+)/.exec(document.currentScript?.src || '')?.[1] || '';
+let versionAt = Date.now();
+async function freshScreen() {
+  if (!MY_VERSION || Date.now() - versionAt < 60000 || acting || S.busy || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return;
+  versionAt = Date.now();
+  try {
+    const html = await (await fetch(location.pathname, { cache: 'no-store' })).text(), next = /ops\.js\?v=(\d+)/.exec(html)?.[1];
+    if (next && Number(next) > Number(MY_VERSION) && !acting) location.reload();
+  } catch {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.session) { load(); freshScreen(); } });
 // 서비스 워커: 'refresh' = 새 알림이 옴 · { open: '#msgs' } = 알림을 눌렀음(앱이 이미 열려 있을 때 — 그 화면으로)
 navigator.serviceWorker?.addEventListener('message', (e) => {
   const d = e.data;

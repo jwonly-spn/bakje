@@ -300,15 +300,25 @@ function memberOut(m: any, devs: any[], owns: any[], ents: any[], ambs: any[], s
     albums: mine(owns).length, ents: { munchkin: e.munchkin || null, album: e.album || null }, amb: a ? { since: Number(a.since) || 0, note: a.note || '' } : null, spoon,
     // botSeen(11/28 밤 사용자 "최근 봇 사용순서대로"): 이어진 봇 기기가 마지막으로 서버에 닿은 때(사용 승인 표 seen · 계정 잇기 표 seen 중 늦은 것) · 없으면 null
     // studioSeen(12/22 지원 님 "무무로 방송중인데 12월 17일이 가장 최신 사용으로 나와"): 무무스튜디오 기기도 같은 방법으로 — 화면이 둘 중 늦은 것을 보여 준다
-    botSeen: used('bot'), studioSeen: used('studio') };
+    botSeen: used('bot'), studioSeen: used('studio'),
+    // live: 지금 방송 중인 프로그램('studio' 무무 · 'bot' 먼치킨 봇 · '' 아님)
+    live: ['studio', 'bot'].find((p) => mine(devs).some((d) => d.program === p && spoonOf.get(d.device)?.live)) || '' };
 }
 // 기기 번호 → 스푼 닉네임·태그(junlive_devices). 주소가 너무 길어지지 않게 100개씩 묻는다.
+const LIVE_FRESH = 12 * 60000;   // 상태는 늦어도 5분마다 온다 — 두 번 빠질 때까지는 방송 중으로 본다
 async function spoonMap(devs: any[]) {
   const ids = [...new Set(devs.map((d) => d.device).filter((x) => typeof x === 'string' && x))] as string[];
   const out = new Map<string, any>();
   for (let i = 0; i < ids.length; i += 100) {
     const rows: any = await q(db.from('junlive_devices').select('id,nickname,tag,seen').in('id', ids.slice(i, i + 100)));
     for (const r of rows || []) out.set(r.id, { nick: line(r.nickname, 40), tag: line(r.tag, 40), seen: Number(r.seen) || 0 });
+    // 프로그램이 몇 분마다 보내는 상태 한 줄(12/22 지원 님 "아직 운영페이지에 똑바로 안떠"): 사용 승인 seen 은 켤 때만 바뀌어 방송 중에도 옛 시각이었다.
+    //  report 에는 봇 주소 열쇠가 있어 화면으로 내보내지 않는다(때와 방송 중인지만 쓴다). 못 읽으면 예전처럼 seen 만.
+    const now: any = await q(db.from('jl_bot_status').select('device_id,at,report').in('device_id', ids.slice(i, i + 100))).catch(() => []);
+    for (const r of now || []) {
+      const at = Date.parse(r.at) || 0, old = out.get(r.device_id) || { nick: '', tag: '', seen: 0 };
+      out.set(r.device_id, { ...old, seen: Math.max(old.seen, at), live: r.report?.live === true && Date.now() - at < LIVE_FRESH });
+    }
   }
   return out;
 }

@@ -1175,6 +1175,18 @@ test('운영자 회원 목록(ops-members): 운영자만 · 비밀 값 없음 ·
   // 무무스튜디오 사용(studioSeen, 12/22): 송출 기기만 같은 방법으로 · 없으면 null
   assert.equal(by.mEtc.studioSeen, 7);
   assert.equal(by.mOp.studioSeen, null);
+  assert.equal(by.mEtc.live, '');
+  // 몇 분마다 오는 상태 줄(jl_bot_status): 방송 중이면 그 프로그램 · 오래된 줄은 방송 중 아님 · 열쇠는 내보내지 않는다
+  const t = Date.now();
+  s.T.jl_bot_status = [{ device_id: 'd5', at: new Date(t).toISOString(), report: { live: true, token: 'secret-bot-token' } },
+    { device_id: 'd1', at: new Date(t - 3600000).toISOString(), report: { live: true } }];
+  const k = ok(await s.call('mOp', 'ops-members')), now = Object.fromEntries(k.members.map((m) => [m.id, m]));
+  assert.equal(now.mEtc.live, 'studio');
+  assert.equal(now.mEtc.studioSeen, t);
+  assert.equal(now.mDj.live, '');
+  assert.equal(now.mDj.botSeen, t - 3600000);
+  assert.ok(!JSON.stringify(k).includes('secret-bot-token'));
+  s.T.jl_bot_status = [];
   s.T.junlive_devices.find((d) => d.id === 'd3').seen = 50;
   assert.equal(ok(await s.call('mOp', 'ops-members')).members.find((m) => m.id === 'mEtc').botSeen, 50);
   // 주기·풀기 답(한 사람 줄)에도 같은 스푼 닉네임
