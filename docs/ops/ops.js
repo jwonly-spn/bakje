@@ -502,9 +502,12 @@ const spoonText = (s) => [s.nick, s.tag ? '@' + s.tag : ''].filter(Boolean).join
 const plain = (v) => String(v || '').toLowerCase().replace(/[^0-9a-z가-힣ㄱ-ㅎㅏ-ㅣ]+/g, '');
 const mHit = (m, q) => !q || [m.nick, ...spoonOf(m).flatMap((s) => [s.nick, s.tag])].some((v) => plain(v).includes(q));
 const recent = (ms) => Number(ms) > Date.now() - 7 * 86400000;
+// 마지막으로 프로그램을 쓴 때(12/22 지원 님 "무무로 방송중인데 12월 17일이 가장 최신 사용으로 나와"): 먼치킨 봇과 무무스튜디오 중 늦은 것
+const usedAt = (m) => Math.max(Number(m.botSeen) || 0, Number(m.studioSeen) || 0);
+const usedText = (m) => (usedAt(m) ? ((Number(m.studioSeen) || 0) >= (Number(m.botSeen) || 0) ? '무무 ' : '봇 ') + when(usedAt(m)) : '최근 ' + (m.seen ? when(m.seen) : '—'));
 function membersView() {
-  // 순서(11/28 밤 사용자 "최근 봇 사용순서대로"): 봇을 마지막으로 쓴 때(서버 botSeen — 없으면 0) → 같으면 최근 접속 → 가입
-  const list = S.members && [...S.members].sort((a, b) => (Number(b.botSeen) || 0) - (Number(a.botSeen) || 0) || (Number(b.seen) || 0) - (Number(a.seen) || 0) || (Number(b.created) || 0) - (Number(a.created) || 0));
+  // 순서(11/28 밤 사용자 "최근 봇 사용순서대로"): 봇·무무를 마지막으로 쓴 때(없으면 0) → 같으면 최근 접속 → 가입
+  const list = S.members && [...S.members].sort((a, b) => usedAt(b) - usedAt(a) || (Number(b.seen) || 0) - (Number(a.seen) || 0) || (Number(b.created) || 0) - (Number(a.created) || 0));
   if (!list) return S.membersErr
     ? h('div', { class: 'empty' }, h('p', { text: S.membersErr }), h('button', { class: 'link', type: 'button', text: '다시 불러오기', onclick: () => loadMembers().then(render) }))
     : h('p', { class: 'empty', text: '불러오는 중이에요…' });
@@ -546,7 +549,7 @@ function memberCard(m) {
       h('b', { class: 'who-s', text: mNick(m) }),
       m.admin ? h('span', { class: 'chip blue', text: '운영자' }) : m.amb ? h('span', { class: 'chip green', text: '🎖️ 엠베서더' }) : h('span', { class: 'chip gray', text: m.role === 'dj' ? 'DJ' : '리스너' })),
     spoonOf(m).length ? h('p', { class: 'small spoon' }, h('span', { class: 'muted', text: '스푼 ' }), spoonOf(m).map(spoonText).join(' · '), m.nick ? '' : h('span', { class: 'muted', text: ' (먼치킨 닉네임 안 정함)' })) : null,
-    meta('muted small', [HOW[m.how] || '—', `${md(m.created)} 가입`, m.botSeen ? '봇 ' + when(m.botSeen) : '최근 ' + (m.seen ? when(m.seen) : '—')]),
+    meta('muted small', [HOW[m.how] || '—', `${md(m.created)} 가입`, usedText(m)]),
     meta('small', [uses.length ? `${uses.join('·')} 씀` : '프로그램 안 씀', m.albums ? `추억앨범 ${m.albums}개` : '추억앨범 없음']),
     ents.length ? meta('muted small', ents.map((t, i) => (i ? t : '이용권 ' + t))) : null,
     m.admin ? h('p', { class: 'muted small', text: '운영자 계정은 늘 무료예요.' }) : null,

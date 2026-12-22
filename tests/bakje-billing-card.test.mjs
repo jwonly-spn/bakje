@@ -1172,6 +1172,9 @@ test('운영자 회원 목록(ops-members): 운영자만 · 비밀 값 없음 ·
   assert.equal(by.mEtc.botSeen, 9);
   assert.equal(by.mDj.botSeen, 1);
   assert.equal(by.mOp.botSeen, null);
+  // 무무스튜디오 사용(studioSeen, 12/22): 송출 기기만 같은 방법으로 · 없으면 null
+  assert.equal(by.mEtc.studioSeen, 7);
+  assert.equal(by.mOp.studioSeen, null);
   s.T.junlive_devices.find((d) => d.id === 'd3').seen = 50;
   assert.equal(ok(await s.call('mOp', 'ops-members')).members.find((m) => m.id === 'mEtc').botSeen, 50);
   // 주기·풀기 답(한 사람 줄)에도 같은 스푼 닉네임
