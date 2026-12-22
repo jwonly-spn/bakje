@@ -525,11 +525,13 @@ function membersView() {
   return h('section', { class: 'members' },
     h('div', { class: 'beta-head' },
       h('b', { class: 'beta-title', text: '먼치킨 계정' }),
-      h('div', { class: 'stats three' },
+      // 최근 7일은 목록과 같은 기준(봇·무무를 켠 때)으로 센다(12/22 지원 님 "쓰는 사람이 거의 없다고 나오는데 최근 7일은 28명이야 이거 뭐야?" — 예전에는 로그인만 한 회원까지 셌다)
+      h('div', { class: 'stats' },
+        h('div', { class: 'stat' }, h('span', { text: '지금 방송 중' }), h('b', { text: String(list.filter((m) => m.live).length) })),
+        h('div', { class: 'stat' }, h('span', { text: '최근 7일 쓴 분' }), h('b', { text: String(list.filter((m) => m.live || recent(usedAt(m))).length) })),
         h('div', { class: 'stat' }, h('span', { text: '모든 회원' }), h('b', { text: String(list.length) })),
-        h('div', { class: 'stat' }, h('span', { text: '최근 7일' }), h('b', { text: String(list.filter((m) => recent(m.seen)).length) })),
         h('div', { class: 'stat' }, h('span', { text: '엠베서더' }), h('b', { text: String(amb) }))),
-      h('p', { class: 'muted small', lines: '엠베서더는 먼치킨·추억앨범·송출을 모두 무료로 써요. 언제든 풀 수 있어요.' }),
+      h('p', { class: 'muted small', lines: '최근 7일 쓴 분은 봇이나 무무를 켠 회원이에요. 엠베서더는 먼치킨·추억앨범·송출을 모두 무료로 써요.' }),
       seg, search),
     memberList());
 }

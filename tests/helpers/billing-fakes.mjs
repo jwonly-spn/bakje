@@ -418,10 +418,17 @@ export function fakeNet({ clock = () => Date.now() } = {}) {
     if (url.startsWith('https://discord.com/api/webhooks/')) { hooks.push(JSON.parse(init.body).content); return new Response(null, { status: 204 }); }
     // 운영자 앱 푸시(fcm — 암호문 그대로 모음 · main 현금영수증 시험의 가짜 휴대폰이 풂)
     if (url.startsWith('https://fcm.googleapis.com/')) { pushes.push(new Uint8Array(init.body)); return new Response(null, { status: 201 }); }
+    // 스푼 공개 검색(회원 탭 "지금 방송 중" 한 번 더 확인): spoonLive[태그] = true·false(없으면 스푼이 답하지 않음)
+    if (url.startsWith('https://kr-gw.spooncast.net/search/user?keyword=')) {
+      const tag = new URL(url).searchParams.get('keyword'); spoonAsked.push(tag);
+      if (!(tag in spoonLive)) throw new Error('시험: 스푼이 답하지 않음');
+      return reply(200, { results: [{ tag: tag + '_other', is_live: !spoonLive[tag] }, { tag, is_live: spoonLive[tag] }] });
+    }
     throw new Error('시험에서 모르는 주소예요: ' + url);
   };
+  const spoonLive = {}, spoonAsked = [];
   return {
-    fetch, calls, hooks, payments, keys, mails, pushes,
+    fetch, spoonLive, spoonAsked, calls, hooks, payments, keys, mails, pushes,
     setDown: (v) => { down = v; }, setDelay: (ms) => { delay = ms; },
     chargeWith: (fn) => { charge = fn || null; }, deleteWith: (fn) => { drop = fn || null; }
   };

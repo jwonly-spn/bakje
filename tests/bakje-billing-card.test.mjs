@@ -1186,6 +1186,17 @@ test('운영자 회원 목록(ops-members): 운영자만 · 비밀 값 없음 ·
   assert.equal(now.mDj.live, '');
   assert.equal(now.mDj.botSeen, t - 3600000);
   assert.ok(!JSON.stringify(k).includes('secret-bot-token'));
+  // 무무가 방송 중이라고 해도 스푼이 아니라고 하면 뺀다(0.1.23 까지는 스푼이 끝낸 방송을 모른다) · 스푼이 답하지 않으면 보고를 믿는다 · 봇은 묻지 않는다
+  assert.deepEqual(s.net.spoonAsked, ['dalmuri']);
+  const d5 = s.T.junlive_devices.find((d) => d.id === 'd5');
+  for (const [tag, on, want] of [['dal_off', false, ''], ['dal_on', true, 'studio']]) {
+    d5.tag = tag; s.net.spoonLive[tag] = on;
+    const one = ok(await s.call('mOp', 'ops-members')).members.find((m) => m.id === 'mEtc');
+    assert.deepEqual([one.live, one.studioSeen], [want, t], tag);
+  }
+  ok(await s.call('mOp', 'ops-members'));
+  assert.deepEqual(s.net.spoonAsked, ['dalmuri', 'dal_off', 'dal_on'], '1분 안에는 다시 묻지 않는다');
+  d5.tag = 'dalmuri';
   // 웹에서 켠 봇도 센다
   s.T.bj_member_devices.push({ device: 'd9', member: 'mDj', program: 'web', created: 1, seen: 8 });
   s.T.jl_bot_status = [{ device_id: 'd9', at: new Date(t).toISOString(), report: { live: true } }];

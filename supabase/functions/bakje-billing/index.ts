@@ -306,6 +306,22 @@ function memberOut(m: any, devs: any[], owns: any[], ents: any[], ambs: any[], s
 }
 // 기기 번호 → 스푼 닉네임·태그(junlive_devices). 주소가 너무 길어지지 않게 100개씩 묻는다.
 const LIVE_FRESH = 12 * 60000;   // 상태는 늦어도 5분마다 온다 — 두 번 빠질 때까지는 방송 중으로 본다
+// 무무 0.1.23 까지는 스푼이 4시간에 끝낸 방송을 몰라 계속 "방송 중"으로 보낸다(12/22 지원 님 "긴새벽 방송중 아닌데 운영페이지에선 무무로 방송중이라고 떠").
+//  그래서 무무가 방송 중이라는 회원만 스푼 공개 검색으로 한 번 더 본다. 태그가 똑같은 사람이 아니라고 할 때만 뺀다(못 물으면 보고를 믿는다). 1분 기억.
+const liveSeen = new Map<string, { at: number; on: boolean | null }>();
+async function spoonSaysLive(tag: string): Promise<boolean | null> {
+  const kept = liveSeen.get(tag);
+  if (kept && Date.now() - kept.at < 60000) return kept.on;
+  let on: boolean | null = null;
+  try {
+    const res = await http('https://kr-gw.spooncast.net/search/user?keyword=' + encodeURIComponent(tag), { signal: AbortSignal.timeout(3000) });
+    const me = res.ok ? ((await res.json())?.results || []).find((x: any) => x?.tag === tag) : null;
+    if (typeof me?.is_live === 'boolean') on = me.is_live;
+  } catch { /* 못 물었다 */ }
+  if (liveSeen.size > 500) liveSeen.clear();
+  liveSeen.set(tag, { at: Date.now(), on });
+  return on;
+}
 async function spoonMap(devs: any[]) {
   const ids = [...new Set(devs.map((d) => d.device).filter((x) => typeof x === 'string' && x))] as string[];
   const out = new Map<string, any>();
@@ -320,6 +336,8 @@ async function spoonMap(devs: any[]) {
       out.set(r.device_id, { ...old, seen: Math.max(old.seen, at), live: r.report?.live === true && Date.now() - at < LIVE_FRESH });
     }
   }
+  const studio = new Set(devs.filter((d) => d.program === 'studio').map((d) => d.device));
+  await Promise.all([...out].filter(([id, d]) => d.live && d.tag && studio.has(id)).slice(0, 40).map(async ([, d]) => { if (await spoonSaysLive(d.tag) === false) d.live = false; }));
   return out;
 }
 // 그 회원 한 사람 몫만 읽기(ops-amb 의 답)
