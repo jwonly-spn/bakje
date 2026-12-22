@@ -294,15 +294,15 @@ function memberOut(m: any, devs: any[], owns: any[], ents: any[], ambs: any[], s
   const e: Record<string, number> = Object.fromEntries(mine(ents).map((x) => [x.product, Number(x.until)]));
   const progs = new Set(mine(devs).map((d) => d.program));
   const a = ambs.find((x) => x.member === m.id);
-  const used = (program: string) => mine(devs).filter((d) => d.program === program).reduce((t, d) => Math.max(t, Number(d.seen) || 0, Number(spoonOf.get(d.device)?.seen) || 0), 0) || null;
+  const used = (...programs: string[]) => mine(devs).filter((d) => programs.includes(d.program)).reduce((t, d) => Math.max(t, Number(d.seen) || 0, Number(spoonOf.get(d.device)?.seen) || 0), 0) || null;
   return { id: m.id, nick: m.nickname || '', how: m.kakao && m.login_id ? 'both' : m.kakao ? 'kakao' : m.login_id ? 'id' : '', role: m.role === 'dj' ? 'dj' : 'listener',
-    admin: m.is_admin === true, state: m.state || 'active', created: Number(m.created) || 0, seen: Number(m.seen) || 0, bot: progs.has('bot'), studio: progs.has('studio'),
+    admin: m.is_admin === true, state: m.state || 'active', created: Number(m.created) || 0, seen: Number(m.seen) || 0, bot: progs.has('bot'), studio: progs.has('studio'), web: progs.has('web'),
     albums: mine(owns).length, ents: { munchkin: e.munchkin || null, album: e.album || null }, amb: a ? { since: Number(a.since) || 0, note: a.note || '' } : null, spoon,
     // botSeen(11/28 밤 사용자 "최근 봇 사용순서대로"): 이어진 봇 기기가 마지막으로 서버에 닿은 때(사용 승인 표 seen · 계정 잇기 표 seen 중 늦은 것) · 없으면 null
     // studioSeen(12/22 지원 님 "무무로 방송중인데 12월 17일이 가장 최신 사용으로 나와"): 무무스튜디오 기기도 같은 방법으로 — 화면이 둘 중 늦은 것을 보여 준다
-    botSeen: used('bot'), studioSeen: used('studio'),
-    // live: 지금 방송 중인 프로그램('studio' 무무 · 'bot' 먼치킨 봇 · '' 아님)
-    live: ['studio', 'bot'].find((p) => mine(devs).some((d) => d.program === p && spoonOf.get(d.device)?.live)) || '' };
+    botSeen: used('bot', 'web'), studioSeen: used('studio'),
+    // live: 지금 방송 중인 프로그램('studio' 무무 · 'bot' 먼치킨 봇 · 'web' 웹에서 켠 봇 · '' 아님)
+    live: ['studio', 'bot', 'web'].find((p) => mine(devs).some((d) => d.program === p && spoonOf.get(d.device)?.live)) || '' };
 }
 // 기기 번호 → 스푼 닉네임·태그(junlive_devices). 주소가 너무 길어지지 않게 100개씩 묻는다.
 const LIVE_FRESH = 12 * 60000;   // 상태는 늦어도 5분마다 온다 — 두 번 빠질 때까지는 방송 중으로 본다

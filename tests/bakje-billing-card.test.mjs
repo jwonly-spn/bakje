@@ -1186,7 +1186,13 @@ test('운영자 회원 목록(ops-members): 운영자만 · 비밀 값 없음 ·
   assert.equal(now.mDj.live, '');
   assert.equal(now.mDj.botSeen, t - 3600000);
   assert.ok(!JSON.stringify(k).includes('secret-bot-token'));
+  // 웹에서 켠 봇도 센다
+  s.T.bj_member_devices.push({ device: 'd9', member: 'mDj', program: 'web', created: 1, seen: 8 });
+  s.T.jl_bot_status = [{ device_id: 'd9', at: new Date(t).toISOString(), report: { live: true } }];
+  const web = ok(await s.call('mOp', 'ops-members')).members.find((m) => m.id === 'mDj');
+  assert.deepEqual([web.live, web.botSeen, web.web], ['web', t, true]);
   s.T.jl_bot_status = [];
+  s.T.bj_member_devices.pop();
   s.T.junlive_devices.find((d) => d.id === 'd3').seen = 50;
   assert.equal(ok(await s.call('mOp', 'ops-members')).members.find((m) => m.id === 'mEtc').botSeen, 50);
   // 주기·풀기 답(한 사람 줄)에도 같은 스푼 닉네임

@@ -504,7 +504,7 @@ const mHit = (m, q) => !q || [m.nick, ...spoonOf(m).flatMap((s) => [s.nick, s.ta
 const recent = (ms) => Number(ms) > Date.now() - 7 * 86400000;
 // 마지막으로 프로그램을 쓴 때(12/22 지원 님 "무무로 방송중인데 12월 17일이 가장 최신 사용으로 나와"): 먼치킨 봇과 무무스튜디오 중 늦은 것
 const usedAt = (m) => Math.max(Number(m.botSeen) || 0, Number(m.studioSeen) || 0);
-const usedText = (m) => (m.live ? (m.live === 'studio' ? '무무로' : '봇으로') + ' 지금 방송 중' : usedAt(m) ? ((Number(m.studioSeen) || 0) >= (Number(m.botSeen) || 0) ? '무무 ' : '봇 ') + when(usedAt(m)) : '최근 ' + (m.seen ? when(m.seen) : '—'));
+const usedText = (m) => (m.live ? (m.live === 'studio' ? '무무로' : m.live === 'web' ? '웹 봇으로' : '봇으로') + ' 지금 방송 중' : usedAt(m) ? ((Number(m.studioSeen) || 0) >= (Number(m.botSeen) || 0) ? '무무 ' : '봇 ') + when(usedAt(m)) : '최근 ' + (m.seen ? when(m.seen) : '—'));
 function membersView() {
   // 순서(11/28 밤 사용자 "최근 봇 사용순서대로"): 봇·무무를 마지막으로 쓴 때(없으면 0) → 같으면 최근 접속 → 가입
   const list = S.members && [...S.members].sort((a, b) => (b.live ? 1 : 0) - (a.live ? 1 : 0) || usedAt(b) - usedAt(a) || (Number(b.seen) || 0) - (Number(a.seen) || 0) || (Number(b.created) || 0) - (Number(a.created) || 0));
@@ -536,7 +536,7 @@ function membersView() {
 // 회원 한 장(11/28 휴대폰 정리): 이름·표시 → 스푼 → 정보 두 줄 → [메시지] [엠베서더] 나란히(조용한 단추 — 예전엔 카드마다 큰 파란 단추)
 function memberCard(m) {
   const busy = acting?.id === m.id;
-  const uses = [m.bot ? '봇' : '', m.studio ? '송출' : ''].filter(Boolean);
+  const uses = [m.bot ? '봇' : m.web ? '웹 봇' : '', m.studio ? '송출' : ''].filter(Boolean);
   const ent = (k, name) => (m.ents?.[k] > Date.now() ? `${name} ${endDay(m.ents[k])}까지` : '');
   const ents = [ent('munchkin', '먼치킨'), ent('album', '추억앨범')].filter(Boolean);
   const msgBtn = h('button', { class: 'btn', type: 'button', 'aria-label': `${mNick(m)}님에게 메시지 보내기`, onclick: () => composeMsg(m) }, icon('msgs'), ' 메시지');
