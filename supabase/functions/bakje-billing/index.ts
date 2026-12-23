@@ -336,6 +336,11 @@ async function spoonMap(devs: any[]) {
       out.set(r.device_id, { ...old, seen: Math.max(old.seen, at), live: r.report?.live === true && Date.now() - at < LIVE_FRESH });
     }
   }
+  // 웹 기기의 승인 신청자(web-…)는 스푼 계정이 아니다. 확인 전이나 연결 해제 후에는 비워 둔다.
+  for (const d of devs) if (d.program === 'web') {
+    const prev = out.get(d.device) || { seen: 0 };
+    out.set(d.device, { ...prev, nick: line(d.web_spoon_nick || '', 40), tag: line(d.web_spoon_tag || '', 40).replace(/^@+/, '') });
+  }
   const studio = new Set(devs.filter((d) => d.program === 'studio').map((d) => d.device));
   await Promise.all([...out].filter(([id, d]) => d.live && d.tag && studio.has(id)).slice(0, 40).map(async ([, d]) => { if (await spoonSaysLive(d.tag) === false) d.live = false; }));
   return out;
@@ -345,7 +350,7 @@ async function memberRow(id: string) {
   const m: any = await q(db.from('bj_members').select(MEMBER_COLS).eq('id', id).maybeSingle());
   if (!m) return null;
   const [devs, owns, ents, ambs]: any = await Promise.all([
-    q(db.from('bj_member_devices').select('member,program,device,seen').eq('member', id)),
+    q(db.from('bj_member_devices').select('member,program,device,seen,web_spoon_nick,web_spoon_tag').eq('member', id)),
     q(db.from('bj_album_owners').select('member').eq('member', id)),
     q(db.from('bj_entitlements').select('member,product,until').eq('member', id)),
     q(db.from('bj_ambassadors').select('member,since,note').eq('member', id))]);
@@ -391,7 +396,7 @@ async function namesOf(ids: string[]) {
   if (!uniq.length) return out;
   const [ms, devs]: any = await Promise.all([
     q(db.from('bj_members').select('id,nickname').in('id', uniq)),
-    q(db.from('bj_member_devices').select('member,program,device,seen').in('member', uniq))]);
+    q(db.from('bj_member_devices').select('member,program,device,seen,web_spoon_nick,web_spoon_tag').in('member', uniq))]);
   const spoonOf = await spoonMap(devs);
   for (const id of uniq) {
     const nick = line(ms.find((m: any) => m.id === id)?.nickname, 40);
@@ -2274,7 +2279,7 @@ async function handle(req: Request, now: number) {
     case 'ops-members': {
       const [ms, devs, owns, ents, ambs]: any = await Promise.all([
         q(db.from('bj_members').select(MEMBER_COLS).order('created', { ascending: false }).limit(2000)),
-        q(db.from('bj_member_devices').select('member,program,device,seen').limit(10000)),
+        q(db.from('bj_member_devices').select('member,program,device,seen,web_spoon_nick,web_spoon_tag').limit(10000)),
         q(db.from('bj_album_owners').select('member').limit(10000)),
         q(db.from('bj_entitlements').select('member,product,until').limit(10000)),
         q(db.from('bj_ambassadors').select('member,since,note').limit(2000))]);

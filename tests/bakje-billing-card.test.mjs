@@ -1280,3 +1280,17 @@ test('ops-amb + album: 주소가 안 되면 엠베서더도 안 줌(400·409) ·
   ok(await s.call('mOp', 'ops-amb', { member: 'mDj', on: false, album: { label: '밤톨' } }));
   assert.equal(s.T.bj_albums.length, 1);
 });
+
+test('웹 봇 회원은 승인 신청자 대신 연결된 스푼 계정만 보인다', async () => {
+  const s = setup({ now: AFTER_DEC });
+  const web = { device: 'dweb', member: 'mDj', program: 'web', seen: 1 };
+  s.T.bj_member_devices = [web];
+  s.T.junlive_devices = [{ id: 'dweb', nickname: '가입이름', tag: 'web-12345678', seen: 99 }];
+  const card = async () => ok(await s.call('mOp', 'ops-members')).members.find(m => m.id === 'mDj');
+  assert.deepEqual((await card()).spoon, []);
+  Object.assign(web, {web_spoon_nick: '먼치', web_spoon_tag: '@munch'});
+  const m = await card();
+  assert.deepEqual(m.spoon, [{nick: '먼치', tag: 'munch'}]);
+  assert.equal(m.botSeen, 99);
+  assert.ok(!JSON.stringify(m).includes('web-12345678'));
+});
