@@ -1,7 +1,8 @@
 // 무무 주요공지 쓰기(2026-12-21 지원 님 "공지사항 내가 직접 쓰고 고치고 사진도 넣고 삭제할 수 있고 고정도 할 수 있게 해줘").
 //  운영자(bj_members.is_admin)만. 로그인은 운영자 앱(/ops/)의 회원 세션(x-bj-session) 그대로.
 //  api(시험에서 가짜로 바꿔요): adminOf(세션해시) · list() · get(id) · insert(row) · update(id, fields) · signUpload(path)
-//  공지 칸은 무무 앱(major-notices.cjs)이 읽는 모양과 같아요: id · date · title · body · important · pinned · program · until
+//  공지 칸은 무무·봇 앱(major-notices.cjs)이 읽는 모양과 같아요: id · date · title · body · important · pinned · program · until
+//  program(올릴 곳, 12/23): studio = 무무스튜디오만 · bot = 먼치킨 봇만 · all = 둘 다. 안 보내면 새 글은 studio, 고칠 때는 있던 값 그대로.
 export const BUCKET = 'mumu-notices';
 export const PUBLIC_BASE = 'https://aksegkhhugqvvaidgvro.supabase.co/storage/v1/object/public/' + BUCKET + '/';
 // 쓰는 곳 = 운영자 앱 한이준.com/ops/ 하나(12/21 지원 님 "아니 공지 https://xn--hu5bi2af5y.com/ops/여기서 되게하라고") · 이 PC 미리 보기(tools/serve.mjs 5320)
@@ -12,6 +13,7 @@ const TOKEN_RE = /^[-_A-Za-z0-9]{43}$/;
 const PHOTO_LINE = /^\[사진\s*:\s*(\S+?)\s*\]$/;
 const PHOTO_PATH = /^(?!.*\.\.)(?!\/)[A-Za-z0-9][A-Za-z0-9._\/-]{0,199}\.(?:png|jpe?g|webp|gif)$/i;
 const TYPES = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif'};
+const PROGRAMS = ['studio', 'all', 'bot'];
 const MAX_BODY = 4000, MAX_TITLE = 80, MAX_PHOTOS = 20, MAX_REQUEST = 24000;
 const errors = {
   400: '글을 다시 확인해 주세요.', 401: '다시 로그인해 주세요.', 403: '운영자만 쓸 수 있어요.',
@@ -62,7 +64,7 @@ export function shapeInput(b, now) {
   }
   if (b.until !== undefined && b.until !== null && b.until !== '' && !validDate(b.until)) throw fail(400, '끝나는 날을 다시 골라 주세요.');
   if (b.date !== undefined && b.date !== null && b.date !== '' && !validDate(b.date)) throw fail(400, '날짜를 다시 골라 주세요.');
-  if (b.program !== undefined && !['studio', 'all'].includes(b.program)) throw fail(400);
+  if (b.program !== undefined && !PROGRAMS.includes(b.program)) throw fail(400);
   const date = b.date ? b.date : koreaDay(now);
   const until = b.until ? b.until : null;
   if (until && until < date) throw fail(400, '끝나는 날이 글 날짜보다 앞이에요.');
@@ -105,6 +107,7 @@ export function handler(api, {now = Date.now} = {}) {
             if (typeof b.id !== 'string' || !ID_RE.test(b.id)) throw fail(400);
             const cur = await api.get(b.id);
             if (!cur || cur.deleted_at) throw fail(404);
+            if (b.program === undefined) row.program = cur.program || 'studio';   // 올릴 곳을 안 보낸 옛 화면이 고쳐도 다른 앱으로 옮겨 가지 않게
             return reply(200, {notice: out(await api.update(b.id, {...row, updated_by: member}))});
           }
           const id = row.date.replace(/-/g, '') + '-' + rand(6);

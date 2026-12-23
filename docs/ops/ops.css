@@ -241,7 +241,7 @@ dialog.sheet.up { position: fixed; inset: auto 0 0 0; margin: 0 auto; width: 100
 /* 넓은 화면(PC): 탭 막대 이름을 조금 크게 */
 @media (min-width: 600px) { .tab-label { font-size: 12px; } }
 
-/* 무무 공지 탭(2026-12-21) — 목록 카드 · 쓰기 화면 · 미리 보기. 다른 탭과 같은 카드·단추·칸 모양 */
+/* 공지 탭(2026-12-21) — 목록 카드 · 쓰기 화면 · 미리 보기. 다른 탭과 같은 카드·단추·칸 모양 */
 .chip.red { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--red); }
 .card-btns.three { grid-template-columns: 1fr 1fr 1fr; }
 .news-card.pinned { border-color: color-mix(in srgb, var(--blue) 45%, transparent); }
@@ -251,6 +251,8 @@ dialog.sheet.up { position: fixed; inset: auto 0 0 0; margin: 0 auto; width: 100
 .news-edit { display: grid; gap: 12px; margin-top: 14px; }
 .news-edit-head { padding: 0 2px; }
 .news-label { font-size: 15px; font-weight: 700; }
+.news-where { display: grid; gap: 8px; }
+.news-where .seg button { min-height: 44px; }
 .news-body { min-height: 260px; resize: vertical; line-height: 1.55; font-family: inherit; }
 .news-tools { display: flex; flex-wrap: wrap; gap: 8px; }
 .over { color: var(--red); font-weight: 700; }

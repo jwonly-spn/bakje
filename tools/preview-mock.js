@@ -173,7 +173,7 @@
     if (path.endsWith('/bakje/sso-check')) return reply({ ok: true, has: true });   // 로그인 이어 주기는 건너뜀(서버 주소로 넘어가지 않게)
     if (path.endsWith('/bakje/visit')) return reply({ ok: true, today: 12, total: 345 });
     if (path.endsWith('/bakje-social/notes')) return reply({ ok: true, notes: [] });
-    // 무무 공지(운영자 앱 "무무 공지" 탭, 2026-12-21): bakje-notices 답 모양 그대로 · 사진 올리기는 받은 척만, 보기는 앱 아이콘 그림
+    // 공지(운영자 앱 "공지" 탭, 2026-12-21 · 올릴 곳 program 12/23): bakje-notices 답 모양 그대로 · 사진 올리기는 받은 척만, 보기는 앱 아이콘 그림
     if (path.includes('/storage/v1/object/upload/sign/mumu-notices/')) return reply({ Key: 'mumu-notices/mock' });
     if (path.includes('/storage/v1/object/public/mumu-notices/')) return real('icon-512.png');
     if (path.endsWith('/bakje-notices')) {
@@ -183,7 +183,9 @@
       const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
       rows ||= [
         { id: '20261221-hello1', date: today, title: '주요공지를 운영자 앱에서 써요', body: '이제 이 앱에서 공지를 쓰면 무무스튜디오에 바로 보여요.\n앱 업데이트는 필요 없어요.', important: false, pinned: true, program: 'studio', until: null },
-        { id: '20261220-check2', date: '2026-12-20', title: '방송 전에 마이크를 확인해 주세요', body: '방송을 켜기 전에 마이크 연결을 먼저 확인해 주세요.', important: true, pinned: false, program: 'studio', until: '2026-12-31' }];
+        { id: '20261220-check2', date: '2026-12-20', title: '방송 전에 마이크를 확인해 주세요', body: '방송을 켜기 전에 마이크 연결을 먼저 확인해 주세요.', important: true, pinned: false, program: 'studio', until: '2026-12-31' },
+        { id: '20261219-both33', date: '2026-12-19', title: '연말에도 문의를 받아요', body: '궁금한 점은 언제든 디스코드에 남겨 주세요.', important: false, pinned: false, program: 'all', until: null },
+        { id: '20261218-bot444', date: '2026-12-18', title: '먼치킨 봇 새 소식', body: '먼치킨 봇 주요공지에만 보이는 예시 글이에요.', important: false, pinned: false, program: 'bot', until: null }];
       const keep = () => sessionStorage.setItem('mock_notices', JSON.stringify(rows));
       const sorted = () => rows.filter((r) => !r.deleted).sort((a, c) => (c.pinned - a.pinned) || (c.important - a.important) || c.date.localeCompare(a.date));
       const find = () => rows.find((r) => r.id === b.id && !r.deleted);
@@ -192,7 +194,8 @@
         case 'list': return reply({ ok: true, notices: sorted() });
         case 'save': {
           if (!String(b.title || '').trim()) return reply({ ok: false, error: '제목을 적어 주세요.' }, 400);
-          const row = { title: b.title.trim(), body: String(b.body || '').trim(), important: b.important === true, pinned: b.pinned === true, until: b.until || null, date: b.date || today, program: 'studio' };
+          if (b.program !== undefined && !['studio', 'all', 'bot'].includes(b.program)) return reply({ ok: false, error: '글을 다시 확인해 주세요.' }, 400);
+          const row = { title: b.title.trim(), body: String(b.body || '').trim(), important: b.important === true, pinned: b.pinned === true, until: b.until || null, date: b.date || today, program: b.program || (b.id && find()?.program) || 'studio' };
           if (b.id) { const r = find(); if (!r) return reply({ ok: false, error: '없는 공지예요.' }, 404); Object.assign(r, row); keep(); return reply({ ok: true, notice: r }); }
           const n = { id: row.date.replace(/-/g, '') + '-' + Math.random().toString(36).slice(2, 8), ...row }; rows.push(n); keep(); return reply({ ok: true, notice: n });
         }

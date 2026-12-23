@@ -54,6 +54,28 @@ test('쓰기 → 고치기 → 고정 → 지우기(목록에서 빠짐)', async
   assert.equal((await call(ADMIN, {action: 'pin', id: 'nope', pinned: true})).status, 404);
 });
 
+test('올릴 곳: 셋 다 받고, 안 보내면 새 글은 studio · 고칠 때는 있던 값 그대로', async () => {
+  const {call, rows} = fake();
+  assert.equal((await call(ADMIN, {action: 'save', title: 't'})).notice.program, 'studio');
+  for (const program of ['studio', 'all', 'bot']) {
+    const w = await call(ADMIN, {action: 'save', title: 't', program});
+    assert.equal(w.status, 200); assert.equal(w.notice.program, program);
+    const e = await call(ADMIN, {action: 'save', id: w.notice.id, title: '고침'});
+    assert.equal(e.notice.program, program, '옛 화면이 고쳐도 그대로'); assert.equal(rows.get(w.notice.id).program, program);
+    assert.equal((await call(ADMIN, {action: 'pin', id: w.notice.id, pinned: true})).notice.program, program);
+  }
+  const m = await call(ADMIN, {action: 'save', title: 't', program: 'all'});
+  assert.equal((await call(ADMIN, {action: 'save', id: m.notice.id, title: 't', program: 'bot'})).notice.program, 'bot');
+  for (const program of ['mumu', '', null, ['bot']]) assert.equal((await call(ADMIN, {action: 'save', title: 't', program})).status, 400);
+});
+
+test('SQL 12/23: 올릴 곳에 bot 만 더하고 있던 글·처음 값은 안 건드림', () => {
+  const sql = readFileSync(new URL('../supabase/migrations/20261223_notices_where.sql', import.meta.url), 'utf8').replace(/^--.*$/gm, '');
+  assert.match(sql, /drop constraint if exists jl_mumu_notices_program_check/);
+  assert.match(sql, /check \(program in \('studio', 'all', 'bot'\)\)/);
+  assert.doesNotMatch(sql, /\b(update|delete|insert|default|grant|policy)\b/i);
+});
+
 test('틀린 글 막기: 빈 제목 · 긴 글 · 모르는 칸 · 틀린 날짜 · 다른 주소 사진', async () => {
   const {call} = fake();
   assert.equal((await call(ADMIN, {action: 'save', title: ' '})).status, 400);

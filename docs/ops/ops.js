@@ -1,5 +1,5 @@
 // 추억앨범 · 입금 확인(운영자 앱) — 아이폰 홈 화면에 추가해서 쓴다. 푸시 알림은 홈 화면 앱에서만 된다(iOS 16.4+).
-// "무무 공지" 탭(2026-12-21): 무무스튜디오 주요공지 쓰기·고치기·사진·지우기·고정 — 함수 bakje-notices.
+// "공지" 탭(2026-12-21): 무무스튜디오·먼치킨 봇 주요공지 쓰기·고치기·사진·지우기·고정·올릴 곳 고르기(12/23) — 함수 bakje-notices.
 // 서버: bakje(회원 로그인) · bakje-billing(입금 목록·확인·알림 기기 · "회원" 탭 — 회원 목록·먼치킨 엠베서더 주기·풀기, 2026-11-28 · 이용권 선물 ops-gift — 합침 고침 라운드 1) · 자동 갱신 한눈에·대신 끄기("처리한 것" 맨 위 — 정기결제, 2026-12-07 합침). 세션은 이 앱 저장소(localStorage)에만.
 'use strict';
 const SB = 'https://aksegkhhugqvvaidgvro.supabase.co/functions/v1/';
@@ -22,7 +22,7 @@ const ls = {
 };
 // 화면(탭) — 주소 끝 #msgs 처럼 열면 그 화면부터(운영자 메시지 확인 알림을 누르면 /ops/#msgs, 2026-11-28)
 // 베타 탭은 2026-12-09 없앰(사용자 "베타테스터 신청도 전부 없애고" — 추억앨범은 12월 31일까지 누구나 무료) · 옛 #beta 주소는 확인할 것으로
-const TABS = { wait: '확인할 것', done: '처리한 것', mem: '회원', msgs: '보낸 메시지', news: '무무 공지', set: '설정' };
+const TABS = { wait: '확인할 것', done: '처리한 것', mem: '회원', msgs: '보낸 메시지', news: '공지', set: '설정' };
 const tabOfHash = () => { const k = location.hash.slice(1); return Object.hasOwn(TABS, k) ? k : 'wait'; };
 const S = { session: ls.get('ops_session'), me: null, tab: tabOfHash(), data: null, busy: false, devices: null, members: null, membersErr: '', mFilter: 'all', mQuery: '',
   msgs: null, msgsErr: '', drafts: {}, subs: null, news: null, newsErr: '' };
@@ -255,7 +255,7 @@ function tabs() {
     h('span', { class: 'tab-ico' }, icon(key), count ? h('span', { class: 'badge', 'aria-hidden': 'true', text: count > 99 ? '99+' : String(count) }) : null),
     h('span', { class: 'tab-label', text: label }));
   return h('nav', { class: 'tabbar', 'aria-label': '화면 고르기' },
-    h('div', { class: 'tabbar-in' }, tab('wait', '확인할 것', n), tab('done', '처리한 것'), tab('mem', '회원'), tab('msgs', '메시지'), tab('news', '무무 공지')));
+    h('div', { class: 'tabbar-in' }, tab('wait', '확인할 것', n), tab('done', '처리한 것'), tab('mem', '회원'), tab('msgs', '메시지'), tab('news', '공지')));
 }
 
 function waitView() {
@@ -872,8 +872,8 @@ function loadMsgs() {
   return msgsLoading;
 }
 
-// ---------- 무무 공지(2026-12-21 지원 님 "공지사항 내가 직접 쓰고 고치고 사진도 넣고 삭제할 수 있고 고정도 할 수 있게 해줘" → "아니 공지 https://xn--hu5bi2af5y.com/ops/여기서 되게하라고") ----------
-//  무무스튜디오 "주요공지" 메뉴의 글을 여기서 쓰고·고치고·사진 넣고·지우고·고정해요. 서버 = 함수 bakje-notices(운영자만 · bj_members.is_admin).
+// ---------- 공지(2026-12-21 지원 님 "공지사항 내가 직접 쓰고 고치고 사진도 넣고 삭제할 수 있고 고정도 할 수 있게 해줘" → "아니 공지 https://xn--hu5bi2af5y.com/ops/여기서 되게하라고") ----------
+//  무무스튜디오·먼치킨 봇 "주요공지" 메뉴의 글을 여기서 쓰고·고치고·사진 넣고·지우고·고정해요. 서버 = 함수 bakje-notices(운영자만 · bj_members.is_admin).
 //  무무 앱은 표 jl_mumu_notices 를 30분마다 바로 읽어요(앱 업데이트 없음). 0.1.13 이하 앱은 먼치킨홈 정적 파일을 읽어요(먼치킨홈 저장소 30분 자동 맞춤).
 //  사진: 이 폰에서 줄여서(긴 변 1600px JPEG · 위치 정보 빠짐, GIF 는 그대로) 서명 주소로 올리고, 글자 커서 자리에 [사진: 주소] 한 줄을 넣어요.
 //  쓰는 중인 글은 1분마다 다시 그려도·다른 탭에 다녀와도 그대로(newsEd 한 덩이를 붙였다 뗐다).
@@ -884,6 +884,14 @@ const N_MAX_TITLE = 80, N_MAX_BODY = 4000, N_MAX_PHOTOS = 20, N_SIDE = 1600, N_F
 const N_PHOTO_LINE = /^\[사진\s*:\s*(\S+?)\s*\]$/;
 const N_PHOTO_PATH = /^(?!.*\.\.)(?!\/)[A-Za-z0-9][A-Za-z0-9._/-]{0,199}\.(?:png|jpe?g|webp|gif)$/i;
 const news = (action, extra = {}) => call('bakje-notices', { action, ...extra });
+// 올릴 곳(2026-12-23 지원 님 "무무먼치킨 동시에 올리기, 무무만 올리기, 먼치킨만 올리기 선택할 수 잇게해") — 표의 program 칸.
+//  name = 고르기 단추·목록 표시, app = 안내 글에 넣는 앱 이름
+const N_WHERE = {
+  all: { name: '무무·먼치킨 동시에', chip: '무무·먼치킨', app: '무무스튜디오와 먼치킨 봇' },
+  studio: { name: '무무만', chip: '무무만', app: '무무스튜디오' },
+  bot: { name: '먼치킨만', chip: '먼치킨만', app: '먼치킨 봇' }
+};
+const nWhere = (n) => (Object.hasOwn(N_WHERE, n?.program || '') ? n.program : 'studio');   // 값이 없던 옛 글은 무무 글
 let newsEd = null;   // 쓰는 중인 글 { el, id, dirty }
 const koreaToday = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
 const nDay = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); return m ? `${+m[1] === +koreaToday().slice(0, 4) ? '' : m[1] + '년 '}${+m[2]}월 ${+m[3]}일` : ''; };
@@ -919,7 +927,8 @@ function nBlocks(body) {
 }
 const nShow = (src) => (window.__bjMockPhoto ? window.__bjMockPhoto(src) : src);   // 미리 보기(가짜 서버)에서만 바꿈
 function nChips(n) {
-  return [n.pinned ? h('span', { class: 'chip blue', text: '📌 고정' }) : null,
+  return [h('span', { class: 'chip green', text: N_WHERE[nWhere(n)].chip }),
+    n.pinned ? h('span', { class: 'chip blue', text: '📌 고정' }) : null,
     n.important ? h('span', { class: 'chip red', text: '중요' }) : null,
     n.until ? h('span', { class: 'chip gray', text: `${nDay(n.until)}까지` }) : null];
 }
@@ -942,8 +951,8 @@ function newsView() {
     : h('p', { class: 'empty', text: '불러오는 중이에요…' });
   return h('section', { class: 'news' },
     h('div', { class: 'beta-head' },
-      h('b', { class: 'beta-title', text: '무무스튜디오 주요공지' }),
-      h('p', { class: 'muted small', lines: '여기서 올리면 무무스튜디오 주요공지 메뉴에 30분 안에 보여요. 고정한 글은 맨 위에 있어요.' }),
+      h('b', { class: 'beta-title', text: '주요공지' }),
+      h('p', { class: 'muted small', lines: '글마다 무무스튜디오와 먼치킨 봇 중 올릴 곳을 골라요. 올리면 주요공지 메뉴에 30분 안에 보여요. 고정한 글은 맨 위에 있어요.' }),
       h('button', { class: 'btn primary wide', type: 'button', text: '✏️ 새 공지 쓰기', onclick: () => editNews(null) })),
     list.length ? h('div', { class: 'list' }, list.map(newsCard)) : h('div', { class: 'empty' }, h('p', { text: '아직 쓴 공지가 없어요.' })));
 }
@@ -973,7 +982,7 @@ async function pinNews(n) {
 async function delNews(n) {
   if (acting) return;
   const yes = await ask({ title: '이 공지를 지울까요?', ok: '지우기', danger: true, cancel: '닫기',
-    lines: [`"${n.title}"`, '무무스튜디오 주요공지에서 사라져요.'] });
+    lines: [`"${n.title}"`, `${N_WHERE[nWhere(n)].app} 주요공지에서 사라져요.`] });
   if (!yes) return;
   acting = { id: 'news' + n.id, kind: 'del' };
   render();
@@ -1014,6 +1023,15 @@ function editNews(n) {
   title.value = n?.title || '';
   const body = h('textarea', { class: 'field news-body', rows: '12', maxlength: String(N_MAX_BODY), placeholder: '쉬운 말로 짧게 써 주세요.\n문장이 끝나면 줄을 바꿔요.', 'data-keep': 'n-body', id: 'n-body' });
   body.value = n?.body || '';
+  let where = n ? nWhere(n) : 'all';   // 새 글은 둘 다, 고칠 때는 그 글이 올라간 곳
+  const whereHint = h('p', { class: 'muted small', 'aria-live': 'polite' });
+  const whereSeg = h('div', { class: 'seg small-seg', role: 'radiogroup', 'aria-label': '올릴 곳' }, Object.entries(N_WHERE).map(([key, w]) =>
+    h('button', { type: 'button', role: 'radio', 'data-where': key, text: w.name, onclick: () => { if (where !== key) { where = key; drawWhere(); changed(); } } })));
+  function drawWhere() {
+    for (const b of whereSeg.children) { const on = b.dataset.where === where; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); }
+    whereHint.textContent = `${N_WHERE[where].app} 주요공지에 보여요.`;
+  }
+  drawWhere();
   const count = h('span', { class: 'muted small', 'aria-live': 'polite' });
   const pin = h('input', { type: 'checkbox', id: 'n-pin' }); pin.checked = n?.pinned === true;
   const imp = h('input', { type: 'checkbox', id: 'n-imp' }); imp.checked = n?.important === true;
@@ -1038,8 +1056,8 @@ function editNews(n) {
       else kids.push(h('p', null, b.text.flatMap((l, i) => (i ? [h('br'), l] : [l]))));
     }
     preview.replaceChildren(
-      h('p', { class: 'muted small', text: '무무스튜디오에서 이렇게 보여요' }),
-      h('div', { class: 'card-top' }, h('span', { class: 'news-chips' }, nChips({ pinned: pin.checked, important: imp.checked, until: until.value })), h('span', { class: 'muted small', text: nDay(n?.date || koreaToday()) })),
+      h('p', { class: 'muted small', text: `${N_WHERE[where].app}에서 이렇게 보여요` }),
+      h('div', { class: 'card-top' }, h('span', { class: 'news-chips' }, nChips({ program: where, pinned: pin.checked, important: imp.checked, until: until.value })), h('span', { class: 'muted small', text: nDay(n?.date || koreaToday()) })),
       h('b', { class: 'news-title', text: title.value.trim() || '(제목)' }),
       h('div', { class: 'news-text' }, kids.length ? kids : h('p', { class: 'muted', text: '(글이 아직 없어요)' })));
   }
@@ -1089,7 +1107,7 @@ function editNews(n) {
     if (until.value && until.value < (n?.date || koreaToday())) { err.textContent = '보이는 마지막 날이 글 날짜보다 앞이에요.'; return; }
     save.disabled = true; save.textContent = '저장하는 중…';
     try {
-      const req = { title: title.value, body: body.value, important: imp.checked, pinned: pin.checked, until: until.value || null };
+      const req = { title: title.value, body: body.value, important: imp.checked, pinned: pin.checked, until: until.value || null, program: where };
       if (n) Object.assign(req, { id: n.id, date: n.date });
       await news('save', req);
       newsEd = null;
@@ -1106,6 +1124,7 @@ function editNews(n) {
   ed.el = h('section', { class: 'news news-edit' },
     h('div', { class: 'slim-row news-edit-head' }, h('b', { class: 'beta-title', text: n ? '공지 고치기' : '새 공지 쓰기' }), h('button', { class: 'btn small', type: 'button', text: '목록으로', onclick: back })),
     h('div', { class: 'card' },
+      h('div', { class: 'news-where' }, h('span', { class: 'news-label', text: '올릴 곳' }), whereSeg, whereHint),
       h('label', { class: 'news-label', for: 'n-title', text: '제목' }), title,
       h('div', { class: 'slim-row' }, h('label', { class: 'news-label', for: 'n-body', text: '글' }), count), body,
       h('div', { class: 'news-tools' }, photoBtn, tidyBtn, prevBtn), file,
@@ -1227,7 +1246,7 @@ async function start() {
 const MY_VERSION = /ops\.js\?v=(\d+)/.exec(document.currentScript?.src || '')?.[1] || '';
 let versionAt = Date.now();
 async function freshScreen() {
-  if (!MY_VERSION || Date.now() - versionAt < 60000 || acting || S.busy || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return;
+  if (!MY_VERSION || Date.now() - versionAt < 60000 || acting || S.busy || newsEd?.dirty || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return;
   versionAt = Date.now();
   try {
     const html = await (await fetch(location.pathname, { cache: 'no-store' })).text(), next = /ops\.js\?v=(\d+)/.exec(html)?.[1];
