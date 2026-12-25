@@ -119,11 +119,13 @@ const pushReady = () => 'serviceWorker' in navigator && 'PushManager' in window 
 class Fail extends Error { constructor(status, message) { super(message); this.status = status; } }
 async function call(fn, body, timeout = 20000) {
   let r;
+  const sent = S.session;   // 이 요청에 실은 로그인 표
   try {
-    r = await fetch(SB + fn, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(S.session ? { 'x-bj-session': S.session } : {}) }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeout) });
+    r = await fetch(SB + fn, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(sent ? { 'x-bj-session': sent } : {}) }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeout) });
   } catch { throw new Fail(0, '인터넷 연결을 확인해 주세요.'); }
   const j = await r.json().catch(() => null);
-  if (r.status === 401 && S.session) { signOut(); throw new Fail(401, '다시 로그인해 주세요.'); }
+  // 늦게 온 옛 로그인의 답은 지금 로그인을 풀지 않는다(2026-12-25)
+  if (r.status === 401 && sent) { if (S.session === sent) signOut(); throw new Fail(401, '다시 로그인해 주세요.'); }
   if (!r.ok || !j?.ok) throw new Fail(r.status, j?.error || '잠시 문제가 생겼어요.');
   return j;
 }

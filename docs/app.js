@@ -261,7 +261,8 @@ async function signed(action, payload) {
 async function call(path, { method = 'GET', body, query = {}, timeout = 25000, session = false, base = API } = {}) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeout);
-  const sess = session && S.session ? { 'x-bj-session': S.session } : {};
+  const sent = session ? S.session : '';   // 이 요청에 실은 로그인 표 — 401 이 늦게 와도 어느 로그인의 답인지 안다
+  const sess = sent ? { 'x-bj-session': sent } : {};
   let res;
   try {
     const qs = method === 'GET' ? '?' + new URLSearchParams({ apikey: KEY, ...(ALBUM ? { album: ALBUM } : {}), ...query }) : '';
@@ -275,7 +276,7 @@ async function call(path, { method = 'GET', body, query = {}, timeout = 25000, s
   } finally { clearTimeout(timer); }
   let data = null;
   try { data = await res.json(); } catch { /* 아래 */ }
-  if (!res.ok || !data?.ok) throw Object.assign(Error(data?.error || '잠시 문제가 생겼어요. 조금 뒤에 다시 해 주세요.'), { status: res.status, data });
+  if (!res.ok || !data?.ok) throw Object.assign(Error(data?.error || '잠시 문제가 생겼어요. 조금 뒤에 다시 해 주세요.'), { status: res.status, data, sent });
   return data;
 }
 // 주인 요청에는 늘 이 앨범을 넣는다(서명 안 — 다른 앨범 주소에서 쓸 수 없다)
@@ -1528,9 +1529,12 @@ async function loadMembersConfig() {
     return 'ok';
   } catch (e) { return e.status === 0 ? 'net' : 'old'; }
 }
+// 이 브라우저에 적힌 로그인이 이 탭의 로그인과 같은가 — 다른 탭에서 새로 로그인했으면 거기 적힌 것(표·내 계정·앨범)을 이 탭이 고치거나 지우지 않는다
+const ownsStore = () => (ls.get('bj_session') || '') === S.session;
 function saveMe(member, banned) {
   S.me = member && typeof member.id === 'string' ? member : null;
   if (banned !== undefined) S.banned = banned === true;
+  if (!ownsStore()) return;
   if (S.me) ls.set('bj_me', JSON.stringify(S.me)); else ls.del('bj_me');
 }
 function setSession(token, member) {
@@ -1542,20 +1546,40 @@ function setSession(token, member) {
 }
 function setOwns(list) {
   S.owns = Array.isArray(list) ? list.filter((x) => typeof x === 'string') : [];
-  if (S.owns.length) ls.set('bj_owns', JSON.stringify(S.owns)); else ls.del('bj_owns');
+  if (ownsStore()) { if (S.owns.length) ls.set('bj_owns', JSON.stringify(S.owns)); else ls.del('bj_owns'); }
   syncOwner();
 }
+// 로그아웃·탈퇴: 이 브라우저의 로그인을 지운다
 function dropSession() {
+  ls.del('bj_session');
+  forgetSession();
+}
+// 서버가 "로그인이 끝났다"(401)고 한 표(sent)만 푼다(2026-12-25): 늦게 온 옛 답이 그 사이 새로 한 로그인을 지우지 않게.
+//  다른 탭에서 새로 로그인했으면 그 로그인은 그대로 두고, 같은 계정이면 이 탭도 이어서 쓴다(다른 계정이면 이 탭만 로그인 전으로)
+let leaving = false;   // 로그아웃하는 중 — 다른 탭의 로그인을 이어받지 않는다(로그아웃을 눌렀는데 로그인이 남지 않게)
+function expireSession(sent) {
+  if (!sent || sent !== S.session) return;
+  const saved = ls.get('bj_session') || '';
+  if (saved === sent || !/^[-_A-Za-z0-9]{43}$/.test(saved)) { dropSession(); return; }
+  let me = null;
+  try { me = JSON.parse(ls.get('bj_me') || 'null'); } catch { /* 없음 */ }
+  if (leaving || !S.me || me?.id !== S.me.id) { forgetSession(); return; }
+  S.session = saved;
+  memberChanged();
+}
+function forgetSession() {
   const had = Boolean(S.session || S.me);
   S.session = '';
-  ls.del('bj_session');
   saveMe(null, false);
   setOwns([]);
   if (had) memberChanged();
 }
 // 로그아웃 = 모든 추억앨범에서(서버가 이 계정의 세션을 모두 지운다 — 다른 앨범 주소도 다음에 열면 로그아웃)
 async function logoutAll() {
-  await memberCall('logout').catch(() => {});
+  const who = S.session;
+  leaving = true;
+  await call('member', { method: 'POST', body: { action: 'logout' }, session: true }).catch(() => {}).finally(() => { leaving = false; });
+  if (S.session && S.session !== who) return;   // 기다리는 사이 새로 로그인했으면 그 로그인은 그대로
   dropSession();
   ls.del('bj_sso_at'); ss.set('bj_sso_tried', '1');
 }
@@ -1570,6 +1594,7 @@ async function trySso() {
     const r = await fetch(API + 'sso-check?' + new URLSearchParams({ h: location.host }), { credentials: 'include', cache: 'no-store' }).then((x) => x.json());
     if (!r?.ticket || S.session) return;
     const t = await memberCall('ticket', { ticket: r.ticket });
+    if (S.session) return;   // 그 사이 직접 로그인했으면 그 로그인을 쓴다
     setSession(t.session, t.member);
     ls.set('bj_sso_at', String(Date.now()));
     await loadMe();
@@ -1605,15 +1630,16 @@ function memberChanged() {
 async function memberCall(action, body = {}) {
   const auth = !NO_SESSION.has(action);
   try { return await call('member', { method: 'POST', body: { action, ...body }, session: auth }); }
-  catch (e) { if (auth && e.status === 401) dropSession(); throw e; }
+  catch (e) { if (auth && e.status === 401 && /다시 로그인/.test(e.message)) expireSession(e.sent); throw e; }   // 비밀번호를 틀린 401 은 로그인을 풀지 않는다
 }
 async function commentCall(action, body = {}) {
   try { return await call('comment', { method: 'POST', body: { action, ...body }, session: true }); }
-  catch (e) { if (e.status === 401) dropSession(); throw e; }
+  catch (e) { if (e.status === 401) expireSession(e.sent); throw e; }
 }
 async function loadMe() {
   if (!S.session) { saveMe(null, false); return; }
-  try { const r = await memberCall('me'); saveMe(r.member, r.banned === true); setOwns(r.owns); }
+  const who = S.session;
+  try { const r = await memberCall('me'); if (S.session !== who) return; saveMe(r.member, r.banned === true); setOwns(r.owns); }
   catch { /* 401 이면 이미 로그아웃했고, 인터넷 문제면 기억해 둔 계정으로 */ }
 }
 
@@ -1697,7 +1723,7 @@ const BILL = { info: null, at: 0 };   // 마지막으로 받은 이용권 정보
 function subReset() { SUB.agree = false; SUB.agreeKey = ''; SUB.q = {}; SUB.note = null; SUB.focus = ''; SUB.draw = null; }
 async function billCall(action, body = {}) {
   try { return await call('../bakje-billing', { method: 'POST', body: { action, ...body }, session: true }); }
-  catch (e) { if (e.status === 401) dropSession(); throw e; }
+  catch (e) { if (e.status === 401) expireSession(e.sent); throw e; }
 }
 async function copyLine(text, label) {
   try { await navigator.clipboard.writeText(text); toast(`${label} 복사했어요`); } catch { prompt(`${label} 복사해 주세요`, text); }
@@ -2883,6 +2909,7 @@ async function loadComments(id) {
   const seq = (cmSeq.get(id) || 0) + 1;
   cmSeq.set(id, seq);
   let next;
+  const who = S.session;
   try {
     const r = await call(SOCIAL + 'comments', { query: { post: id }, session: true });
     next = {
@@ -2892,14 +2919,14 @@ async function loadComments(id) {
     };
   } catch (e) {
     if (cmSeq.get(id) !== seq) return;
-    if (e.status === 401) dropSession();
+    if (e.status === 401) expireSession(e.sent);
     if (!CM.get(id) || CM.get(id).err) CM.set(id, { list: [], err: e.status === 404 ? '댓글을 불러오지 못했어요.' : e.message });
     paintComments(id);
     return;
   }
   if (cmSeq.get(id) !== seq) return;
   CM.set(id, next);
-  if (S.session && next.me.why === 'login') dropSession();   // 서버에서는 로그인이 이미 끝났다
+  if (next.me.why === 'login') expireSession(who);   // 서버에서는 로그인이 이미 끝났다
   const p = findPost(id);
   if (p && (Number(p.cc) || 0) !== next.list.length) { p.cc = next.list.length; render(); }
   paintComments(id);
@@ -3034,7 +3061,7 @@ async function postComment(id, ta, sync, grow) {
     const parent = replyTo.get(id)?.id || null;
     let r;
     try { r = await call(SOCIAL + 'comment', { method: 'POST', body: { action: 'add', album: ALBUM, post: id, text, parent }, session: true }); }
-    catch (e) { if (e.status === 401) dropSession(); throw e; }
+    catch (e) { if (e.status === 401) expireSession(e.sent); throw e; }
     drafts.delete(id);
     replyTo.delete(id);
     ta.value = '';
@@ -3394,7 +3421,7 @@ async function openLetterComposer() {
         album: ALBUM, kind, name: kind === 'custom' ? custom.value : '', text: text.value, paper, photo: !!photo,
         ...(photo ? { w: photo.w, h: photo.h } : {}), vid: S.vid } });
     } catch (err) {
-      if (err.status === 401 && S.session) dropSession();
+      if (err.status === 401) expireSession(err.sent);
       letterSay(status, err.message, true); busy = false; submit.disabled = false; return;
     }
     try {
@@ -3431,7 +3458,7 @@ const LETTER_GONE = '이미 지워진 편지예요.';
 const LETTER_NEED_ACCOUNT = '편지함은 DJ 계정으로 로그인하면 쓸 수 있어요. 내 정보 › DJ 계정으로 이 앨범 관리하기를 먼저 해 주세요.';
 async function letterCall(route, body = {}) {
   try { return await call(LETTER + route, { method: 'POST', body: { album: ALBUM, ...body }, session: true }); }
-  catch (e) { if (e.status === 401) dropSession(); throw e; }
+  catch (e) { if (e.status === 401) expireSession(e.sent); throw e; }
 }
 const letterWho = (l) => (l.kind === 'anon' || !l.name ? '익명' : l.name);
 // 같은 편지 사진은 처음 받은 주소를 50분 동안 다시 쓴다(주소가 같아야 브라우저가 받아 둔 사진을 씀 — 서버 내려받기 몫 아끼기 · 주소는 1시간짜리)
