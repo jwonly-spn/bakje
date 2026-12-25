@@ -451,6 +451,7 @@ test('apply 주소 규칙·겹침', async () => {
   no(await s.call(DJ, 'apply', form(p, { label: '' })), 400, '주소 이름을 적어 주세요.');
   no(await s.call(DJ, 'apply', form(p, { label: 'a_b' })), 400, '주소 이름은 한글·영어 소문자·숫자로 1~15자예요. - 는 가운데에만 쓸 수 있어요.');
   no(await s.call(DJ, 'apply', form(p, { label: '운영자' })), 400, '쓸 수 없는 주소 이름이에요. 다른 이름을 골라 주세요.');
+  no(await s.call(DJ, 'apply', form(p, { label: '모바일' })), 400, '쓸 수 없는 주소 이름이에요. 다른 이름을 골라 주세요.');   // 먼치킨 모바일 주소(2026-12-25)
   no(await s.call(DJ, 'apply', form(p, { label: 'xn--abc' })), 400, '이 이름으로는 주소를 만들 수 없어요. 다른 이름을 골라 주세요.');
   no(await s.call(DJ, 'apply', form(p, { label: '달빛' })), 409, '이미 쓰이고 있는 주소예요. 다른 이름을 골라 주세요.');
   no(await s.call(DJ, 'apply', form(p, { label: '별빛' })), 409, TAKEN_OTHER);

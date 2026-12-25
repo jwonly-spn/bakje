@@ -156,7 +156,7 @@ const line = (v: unknown, max: number) => typeof v === 'string' ? [...v.replace(
 // ── 새 추억앨범 주소 이름(<이름>.먼치킨.com) ──
 // 한글·영어 소문자·숫자 1~15자, - 는 가운데에만. 주소는 퓨니코드 소문자(new URL 이 바꿔 준다).
 const LABEL_RE = /^[가-힣a-z0-9](?:[가-힣a-z0-9-]{0,13}[가-힣a-z0-9])?$/;
-const LABEL_RESERVED = new Set(['www', 'test', 'ops', 'api', 'admin', 'mail', 'help', 'app', 'dev', 'staging', 'album', '먼치킨', '운영자', '관리자', '추억앨범', '키우기', '공식', '스푼', 'spoon']);
+const LABEL_RESERVED = new Set(['www', 'test', 'ops', 'api', 'admin', 'mail', 'help', 'app', 'dev', 'staging', 'album', '먼치킨', '모바일', '운영자', '관리자', '추억앨범', '키우기', '공식', '스푼', 'spoon']);
 const ALBUM_SUFFIX = '.xn--s22bu18a0ub.com';   // .먼치킨.com
 const HOST_TAKEN_OPS = '주소가 이미 쓰이고 있어요 — 거절하고 다른 주소로 다시 신청하게 해 주세요';
 function labelOf(v: unknown) {
