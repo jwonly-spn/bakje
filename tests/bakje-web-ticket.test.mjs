@@ -16,7 +16,7 @@ assert.ok(part.length > 200, '시험할 곳을 찾지 못했어요');
 
 const CENTER_HOST = 'xn--s22bu18a0ub.com', CENTER = new Set([CENTER_HOST, 'www.' + CENTER_HOST]);
 const HOST_RE = /^[a-z0-9.-]{3,253}$/;
-const ALBUM = 'abamtol.xn--s22bu18a0ub.com', OTHER = 'adalmuri.xn--s22bu18a0ub.com', OWN = 'xn--album-test.com';
+const ALBUM = 'abamtol.xn--s22bu18a0ub.com', OTHER = 'adalmuri.xn--s22bu18a0ub.com', OWN = 'xn--xk3by8i36b8v1a.com';   // OWN = 지어낸 한글 주소(앨범시험.com) — 풀리지 않는 가짜 xn-- 글자는 URL 이 받지 않는다
 function load(hosts = [ALBUM, OTHER, OWN]) {
   const db = {
     from(table) {

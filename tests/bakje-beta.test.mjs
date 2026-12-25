@@ -1149,7 +1149,7 @@ test('운영자 앱 베타 탭은 없앰(2026-12-09 — 추억앨범 12월 무�
   const html = fs.readFileSync(path.join(ROOT, 'docs', 'ops', 'index.html'), 'utf8');
   assert.ok(!ops.includes("'주소를 정하길 기다려요'"), '베타 신청 카드 없음');
   assert.ok(!ops.includes("fn: 'bakje-beta'") && !ops.includes('bakje-beta'), '운영자 앱이 bakje-beta 를 부르지 않음');
-  assert.match(ops, /const TABS = \{ wait: '확인할 것', done: '처리한 것', mem: '회원', msgs: '보낸 메시지', news: '무무 공지', set: '설정' \};/);   // 무무 공지 탭(2026-12-21)
+  assert.match(ops, /const TABS = \{ wait: '확인할 것', done: '처리한 것', mem: '회원', msgs: '보낸 메시지', news: '공지', set: '설정' \};/);   // 공지 탭(2026-12-21 · 12/23 이름에서 무무를 뺌)
   assert.ok(Number(html.match(/href="ops\.css\?v=(\d+)"/)?.[1]) >= 6, 'ops.css 판 번호');
   assert.ok(Number(html.match(/src="ops\.js\?v=(\d+)"/)?.[1]) >= 15, 'ops.js 판 번호');
   // 방침 글(베타테스터 줄)은 2026-12-11 먼치킨.com 으로 옮겨 감 — 먼치킨홈 tools/check-home.mjs "방침 1번: 베타테스터 줄" 이 본다
