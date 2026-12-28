@@ -485,3 +485,60 @@ test('선물 창이 처음 골라 둘 등급(ops-gift-plan): 등급 없이 보�
   assert.equal(ok(await s.call('mOp', 'ops-gift-plan', { member: 'mDj' })).plan, 'munchkin');
   for (const member of ['없는회원', '', null, 5]) assert.equal((await s.call('mOp', 'ops-gift-plan', { member })).status, 400);
 });
+
+// ── PRO 를 선물받은 분은 1/1 뒤에도 앨범을 새로 만들 수 있어요(12/29 지원 님 "ㅇㅇ 고쳐") ──
+const FREE_END = PAID_FROM - 1;
+const make = (s, who = 'mDj', label = '밤톨이') => s.call(who, 'amb-album', { label, name: '밤톨 앨범' });
+const infoOf = async (s, who = 'mDj') => ok(await s.call(who, 'info'));
+
+test('PRO 선물 앨범: 1/1 뒤 앨범 없는 분 → 하나 만들기 · 끝 = 선물 끝 · 두 번·동시에 눌러도 하나 · 다음 PRO 선물은 앨범도 늘림', async () => {
+  const s = setup({ now: AFTER_JAN });
+  assert.equal((await infoOf(s)).giftAlbum, false);
+  assert.equal((await make(s)).status, 403, '선물 전에는 못 만듦');
+  ok(await gift(s, 'mOp', { tier: 'pro' }));
+  const i = await infoOf(s);
+  assert.deepEqual([i.giftAlbum, i.freeAlbum], [true, false]);
+  const both = await Promise.all([make(s), make(s)]);
+  assert.deepEqual(both.map((r) => r.status === 200).filter(Boolean).length, 1);
+  assert.equal(s.T.bj_albums.length, 1);
+  const a = s.T.bj_albums[0];
+  assert.deepEqual([a.paid_until, a.note, a.paid_until === ent(s, 'album')], [AFTER_JAN + 30 * DAY, 'PRO 선물', true]);
+  assert.deepEqual(s.T.bj_album_owners.map((o) => [o.album, o.member]), [[a.id, 'mDj']]);
+  assert.equal(gifts(s).length, 1, '신청 줄은 선물 하나 그대로');
+  assert.equal((await infoOf(s)).giftAlbum, false, '만든 뒤엔 칸이 닫힘');
+  assert.equal((await make(s, 'mDj', '둘째')).status, 400);
+  ok(await gift(s, 'mOp', { tier: 'pro', key: KEY2 }));
+  assert.equal(s.T.bj_albums[0].paid_until, AFTER_JAN + 60 * DAY);
+});
+
+test('PRO 선물 앨범: 못 만드는 분 — PLUS 선물 · 다른 회원 · 선물 기간 끝 · 새 앨범 신청 닫힘 · 이상한 주소 이름', async () => {
+  const p = setup({ now: AFTER_JAN });
+  ok(await gift(p, 'mOp', { tier: 'plus' }));
+  assert.equal((await infoOf(p)).giftAlbum, false);
+  assert.equal((await make(p)).status, 403);
+  const s = setup({ now: AFTER_JAN });
+  ok(await gift(s, 'mOp', { tier: 'pro' }));
+  assert.equal((await make(s, 'mEtc', '달무리')).status, 403, '선물받지 않은 분');
+  for (const label of ['', 'Bad Name!', 'admin', null]) assert.equal((await make(s, 'mDj', label)).status, 400);
+  s.T.bj_settings.find((r) => r.key === 'billing').value.albumOpen = false;
+  assert.equal((await make(s)).status, 403);
+  s.T.bj_settings.find((r) => r.key === 'billing').value.albumOpen = true;
+  s.T.bj_entitlements.find((e) => e.product === 'album').until = AFTER_JAN;   // 막 끝남
+  assert.equal((await infoOf(s)).giftAlbum, false);
+  assert.equal((await make(s)).status, 403);
+  assert.equal(s.T.bj_albums.length, 0, '아무것도 안 생김');
+  // 산 이용권만 남고 앨범이 없는 분은 전과 같음(선물 아님)
+  const b = setup({ now: AFTER_JAN });
+  b.T.bj_entitlements.push({ member: 'mDj', product: 'album', until: AFTER_JAN + DAY });
+  assert.equal((await make(b)).status, 403);
+});
+
+test('PRO 선물 앨범: 12월에 선물받고 12월에 만들면 끝 = 선물 끝(12/31 에 끊기지 않음) · 선물 없는 12월 무료는 그대로 12/31', async () => {
+  const s = setup({ now: BEFORE_DEC });
+  ok(await gift(s, 'mOp', { tier: 'pro' }));
+  ok(await make(s));
+  assert.equal(s.T.bj_albums[0].paid_until, JAN31);
+  const f = setup({ now: BEFORE_DEC });
+  ok(await make(f, 'mEtc', '달무리'));
+  assert.deepEqual([f.T.bj_albums[0].paid_until, f.T.bj_albums[0].note], [FREE_END, '12월 무료']);
+});

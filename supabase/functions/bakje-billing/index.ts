@@ -277,6 +277,7 @@ const FREE_END = PAID_FROM - 1;   // 엠베서더가 만든 앨범의 결제 끝
 //  무료 기간(PAID_FROM 전)에는 엠베서더가 아니어도 로그인한 회원 누구나 amb-album 길로 추억앨범을 돈 없이 바로 하나 만든다.
 //  결제 끝나는 날 = FREE_END(12/31 23:59:59) — 1/1 0시부터는 보기만(이용권으로 연장하면 1/1 부터 이어서 다시 씀) · 앨범 메모 FREE_ALBUM_NOTE.
 const FREE_ALBUM_NOTE = '12월 무료';
+const GIFT_ALBUM_NOTE = 'PRO 선물';
 const FREE_ALBUM_OVER = '추억앨범 무료 만들기는 12월 31일까지였어요. 이용권을 신청하면 앨범을 만들 수 있어요.';
 const isAmb = async (member: string) => Boolean(await q(db.from('bj_ambassadors').select('member').eq('member', member).maybeSingle()));
 // 운영자 앱 "회원" 탭 한 줄(ops-members · ops-amb). 비밀번호·카카오 번호·본인인증 값은 내보내지 않는다(가입 방법은 칸이 비었는지만 본다).
@@ -424,6 +425,13 @@ const MUNCHKIN_PLANS = ['munchkin', 'bundle', 'add-munchkin'];
 //   paid_until 이 비어 있는 앨범(시범 — 검사 안 함)은 건드리지 않음(선물로 끝나는 날이 새로 생기지 않게). 없으면 null(추억앨범 이용권 기간만 늘림)
 //  tier(12/28 지원 님 선물 창에서 등급 고르기 "바로 고쳐"): 'pro' → 늘 bundle · 'plus' → 봇만(추억앨범만 산 분은 지금처럼 추억앨범) · 없으면(옛 화면) 산 요금제 그대로
 const GIFT_DAYS = 7;
+// PRO 를 선물받은 분의 추억앨범 이용권 끝(12/29 지원 님 "ㅇㅇ 고쳐" — 1/1 뒤에도 앨범을 새로 만들 수 있게): 선물(PRO·추억앨범)을 받았고 그 이용권이 지금 남아 있으면 끝(ms) · 아니면 0
+async function giftAlbumUntil(member: string, now: number): Promise<number> {
+  const until = Number((await entsOf(member)).album) || 0;
+  if (!(until > now)) return 0;
+  const got: any = await q(db.from('bj_orders').select('id').eq('member', member).eq('state', 'paid').eq('pay', 'gift').in('plan', ['bundle', 'album']).limit(1));
+  return got?.length ? until : 0;
+}
 async function giftPlanOf(member: string, tier?: string): Promise<{ plan: string; album: string | null }> {
   const [last, amb, owns]: any = await Promise.all([
     q(db.from('bj_orders').select('plan,album').eq('member', member).eq('state', 'paid').neq('pay', 'gift').order('done', { ascending: false }).limit(1)),
@@ -2004,6 +2012,7 @@ async function handle(req: Request, now: number) {
       const ents = amb ? { ...full.ents, munchkin: Math.max(Number(full.ents.munchkin) || 0, ADMIN_UNTIL), album: Math.max(Number(full.ents.album) || 0, ADMIN_UNTIL) } : full.ents;
       // 입금 확인 전 임시 이용권(고침 라운드 1 D): 화면 한 줄용 끝(ms) · 없으면 null — ents 는 산 기간 그대로
       const tempUntil = amb || me.is_admin === true ? 0 : await tempPassOf(me.id, now);
+      const giftAlbum = !owns.length && await giftAlbumUntil(me.id, now) > 0;   // 12/29: 앨범 없이 PRO 를 선물받은 분 — 화면이 돈 없이 만드는 칸을 연다(amb-album)
       return { ok: true, open: open(c), bank: open(c) ? { bank: c.bank, number: c.number, holder: c.holder } : null, prices: c.prices, year: { munchkin: yearOf(c, 'munchkin'), album: yearOf(c, 'album'), bundle: yearOf(c, 'bundle') }, months: MONTHS, addons, ents, owns, albums, orders: orders.map(orderOut), admin: me.is_admin === true, tempUntil: tempUntil > (Number(full.ents.munchkin) || 0) ? tempUntil : null,
         ambassador: amb === true,   // 먼치킨 엠베서더(2026-11-28) — 화면은 "엠베서더 · 무료"로 보이고, 앨범이 없으면 amb-album 칸을 연다
         // albumOpen: 새 추억앨범 신청을 받는지(아니면 베타 — 화면은 안내·미리 보기) · munchkinFrom: 먼치킨 이용권을 받기 시작하는 때(그 전엔 무료)
@@ -2011,7 +2020,7 @@ async function handle(req: Request, now: number) {
         // card(v6): {show, canPay, mode, storeId, channelKey} — 카드 단추를 보일지 · 실제로 결제할 수 있는지 · now: 서버 시각(위 띠를 1/1 0시에 저절로 내리게)
         //  card.sub(v7): {show, canPay, channelKey, agreeVer} — 자동 갱신 단추(엠베서더면 show·canPay 거짓 — 합침 판정) · subs(v7): 내 자동 갱신(subOut — created 내림차순 20개)
         // freeAlbum(v22): 지금 누구나 추억앨범을 돈 없이 만들 수 있는가(무료 기간 — 12/31 23:59:59 까지 · amb-album)
-        albumOpen: c.albumOpen, freeAlbum: now < PAID_FROM, munchkinFrom: ORDER_OPENED, munchkinPaidFrom: PAID_FROM, now, card: { ...cardFor(cc, me), sub: amb ? { ...subFor(cc, me), show: false, canPay: false, channelKey: '' } : subFor(cc, me) }, subs: subs.map((s: any) => subOut(s, c)) };
+        giftAlbum, albumOpen: c.albumOpen, freeAlbum: now < PAID_FROM, munchkinFrom: ORDER_OPENED, munchkinPaidFrom: PAID_FROM, now, card: { ...cardFor(cc, me), sub: amb ? { ...subFor(cc, me), show: false, canPay: false, channelKey: '' } : subFor(cc, me) }, subs: subs.map((s: any) => subOut(s, c)) };
     }
     // 먼치킨 이용권(v5): 로그인한 먼치킨 프로그램이 켤 때·방송마다 묻는다. 본인인증·신청 여부와 관계없이 답한다(가볍게 — 이용권·신청·자동 갱신 표만, 자동 갱신이 켜져 있으면 가격도).
     //  active = 지금 이용권 기간 안 · until = 끝나는 때(ms, 없으면 null) · kind = 마지막으로 확인된 먼치킨 신청이 먼치킨만이면 'munchkin', 추억앨범과 함께면 'bundle'
@@ -2056,14 +2065,15 @@ async function handle(req: Request, now: number) {
     //  v22(2026-12-09): 무료 기간(PAID_FROM 전)에는 엠베서더가 아니어도 누구나(위 FREE_ALBUM_NOTE) — 1/1 0시부터는 다시 엠베서더만.
     case 'amb-album': {
       const amb = await isAmb(me.id);
-      if (!amb && !(now < PAID_FROM)) throw fail(403, FREE_ALBUM_OVER);
+      const gifted = await giftAlbumUntil(me.id, now);   // 12/29: PRO 를 선물받은 분은 1/1 뒤에도 · 앨범 끝 = 선물 이용권 끝(12월에 만들어도)
+      if (!amb && !gifted && !(now < PAID_FROM)) throw fail(403, FREE_ALBUM_OVER);
       if (!amb && !(await cfg()).albumOpen) throw fail(403, ALBUM_BETA);   // 운영자가 새 앨범 신청을 껐으면(albumOpen false) 무료 길도 닫힘(검토 M1)
       if ((await ownsOf(me.id)).length) throw fail(400, '이미 추억앨범이 있어요. 내 정보에서 볼 수 있어요.');
       const want = await ambAlbumWant(b, me, now);   // 결제 없는 자동 갱신 첫 회차 새 앨범 신청은 정리하고 연다(고침 라운드 1)
       if (!await hit('bjamb:' + me.id, 10, 1)) throw fail(429, '방금 앨범 만들기를 눌렀어요. 10초 뒤에 다시 해 주세요.');
       if ((await ownsOf(me.id)).length) throw fail(400, '이미 추억앨범이 있어요. 내 정보에서 볼 수 있어요.');
       let id = '';
-      try { id = await makeAlbum({ id: null, member: me.id, want_host: want.host, want_name: want.name }, now, { note: amb ? '먼치킨 엠베서더' : FREE_ALBUM_NOTE, paidUntil: FREE_END }); }
+      try { id = await makeAlbum({ id: null, member: me.id, want_host: want.host, want_name: want.name }, now, { note: amb ? '먼치킨 엠베서더' : gifted ? GIFT_ALBUM_NOTE : FREE_ALBUM_NOTE, paidUntil: Math.max(FREE_END, gifted) }); }
       catch (e) { if (e instanceof Fail && e.status === 409) throw fail(409, '이미 쓰이고 있는 주소예요. 다른 이름을 골라 주세요.'); throw e; }
       return { ok: true, album: (await albumsOf([id]))[0] || null };
     }
@@ -2548,7 +2558,7 @@ function makeHandler(deps: { db: any; env: (k: string) => string | undefined; fe
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const route = new URL(req.url).pathname.replace(/^.*?\/bakje-billing\/?/, '').replace(/\/+$/, '');
     try {
-      if (req.method === 'GET' && route === 'health') return json(200, { ok: true, v: 12, giftDays: true, giftPlan: true, giftTier: true, year: true, addon: true, push: true, newAlbum: true, albumGate: true, munchkinPass: true, card: true, receipt: true, amb: true, opMsg: true, opMsgAll: true, sub: true, freeAlbum: true });
+      if (req.method === 'GET' && route === 'health') return json(200, { ok: true, v: 12, giftDays: true, giftPlan: true, giftTier: true, giftAlbum: true, year: true, addon: true, push: true, newAlbum: true, albumGate: true, munchkinPass: true, card: true, receipt: true, amb: true, opMsg: true, opMsgAll: true, sub: true, freeAlbum: true });
       // 예약 작업(pg_cron bj-renew — 과제 4): 열쇠가 없거나 다르면 401 {ok:false} · 답은 수만
       if (req.method === 'POST' && route === 'renew-run') {
         if (!(await renewKeyOk(req))) return await denied('renew', '열쇠');
