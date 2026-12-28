@@ -366,6 +366,7 @@
         case 'ops-billing': ops.billing = { ...ops.billing, bank: b.bank, number: b.number, holder: b.holder, prices: b.prices, year: b.year }; save(); return reply({ ok: true, billing: ops.billing });
         case 'push-list': return reply({ ok: true, devices: ops.devices });
         case 'ops-members': return reply({ ok: true, members: ops.members || [] });
+        case 'ops-gift-plan':
         case 'ops-gift': {   // 서버 ops-gift 와 같은 답 모양(v28 산 요금제 그대로 · 1/1 전이면 1/1 부터 + 30일·360일 · 7일은 이용권마다 · 같은 key 면 again)
           const m = (ops.members || []).find((x) => x.id === b.member);
           if (!m) return reply({ ok: false, error: '회원을 찾을 수 없어요(탈퇴했을 수 있어요).' }, 400);
@@ -375,7 +376,9 @@
           if (had) return reply(out(had, had.plan, { again: true }));
           // 산 요금제: 처리한 것에서 그 닉네임의 마지막 돈 낸 신청(선물 뺌) — PRO·PRO로 올리기 = bundle · 추억앨범만 = album · 그 밖 = munchkin · 엠베서더 = bundle
           const last = ops.recent.filter((o) => o.nick === m.nick && o.state === 'paid' && o.pay !== 'gift').sort((a, c) => (c.done || 0) - (a.done || 0))[0];
-          const plan = m.amb || (last && last.plan !== 'munchkin' && last.plan !== 'album') ? 'bundle' : last?.plan === 'album' ? 'album' : 'munchkin';
+          const own = m.amb || (last && last.plan !== 'munchkin' && last.plan !== 'album') ? 'bundle' : last?.plan === 'album' ? 'album' : 'munchkin';
+          if (b.action === 'ops-gift-plan') return reply({ ok: true, plan: own });
+          const plan = b.tier === 'pro' ? 'bundle' : b.tier === 'plus' && own === 'bundle' ? 'munchkin' : own;   // 고른 등급(12/28)
           const add = (cur) => Math.max(Date.now(), cur || 0, Date.parse('2027-01-01T00:00:00+09:00')) + (b.days ? Number(b.days) : Number(b.months) === 12 ? 360 : Number(b.months) * 30) * DAY;   // v27 7일·2개월
           const ents = { ...m.ents };
           for (const p of plan === 'bundle' ? ['munchkin', 'album'] : [plan]) ents[p] = add(m.ents[p]);

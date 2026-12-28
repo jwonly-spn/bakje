@@ -133,22 +133,26 @@ const bill = (action, extra = {}) => call('bakje-billing', { action, ...extra })
 
 // 확인 창(<dialog>)
 //  fields(2026-11-29 엠베서더 앨범 주소): [{key, label, value, placeholder, suffix, hint, max}] — 있으면 답이 {value: input 칸 글, [key]: 그 칸 글} 모양
-// choice(합침 고침 라운드 1 — 이용권 선물): {key, label, options: [[값, 글]…], value} → 둘 중 하나 고르기(작은 탭 모양 · 라디오) — 답 {value, [key]: 고른 값, …fields}
+// choice(합침 고침 라운드 1 — 이용권 선물): {key, label, options: [[값, 글]…], value} → 둘 중 하나 고르기(작은 탭 모양 · 라디오) — 답 {value, [key]: 고른 값, …fields} · 여러 칸이면 배열(12/28)
 function ask({ title, lines = [], ok = '확인', cancel = '취소', danger = false, input = null, fields = null, choice = null }) {
   return new Promise((resolve) => {
     const field = input ? h('input', { class: 'field', type: 'text', placeholder: input, maxlength: '200' }) : null;
-    let picked = choice ? String(choice.value) : '';
-    const seg = choice ? h('div', { class: 'seg small-seg', role: 'radiogroup', 'aria-label': choice.label }) : null;
-    if (seg) for (const [v, label] of choice.options) {
-      const b = h('button', { type: 'button', role: 'radio', class: v === picked ? 'on' : '', 'aria-checked': String(v === picked), text: label,
-        onclick: () => { picked = v; for (const x of seg.children) { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); } } });
-      seg.append(b);
-    }
+    const choices = choice ? [].concat(choice) : [], picked = {};
+    const segs = choices.map((c) => {
+      const seg = h('div', { class: 'seg small-seg', role: 'radiogroup', 'aria-label': c.label });
+      picked[c.key] = String(c.value);
+      for (const [v, label] of c.options) {
+        const b = h('button', { type: 'button', role: 'radio', class: v === picked[c.key] ? 'on' : '', 'aria-checked': String(v === picked[c.key]), text: label,
+          onclick: () => { picked[c.key] = v; for (const x of seg.children) { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); } } });
+        seg.append(b);
+      }
+      return h('div', { class: 'ask-field' }, h('span', { class: 'small', text: c.label }), seg);
+    });
     const extra = (fields || []).map((f) => ({ ...f, el: h('input', { class: 'field', type: 'text', placeholder: f.placeholder || '', maxlength: String(f.max || 200), value: f.value || '', autocomplete: 'off' }) }));
     const dlg = h('dialog', { class: 'sheet' },
       h('h2', { text: title }),
       ...lines.map((l) => h('p', { lines: l })),
-      seg ? h('div', { class: 'ask-field' }, h('span', { class: 'small', text: choice.label }), seg) : null,
+      ...segs,
       ...extra.map((f) => h('label', { class: 'ask-field' },
         h('span', { class: 'small', text: f.label }),
         f.suffix ? h('span', { class: 'with-suffix' }, f.el, h('span', { class: 'muted', text: f.suffix })) : f.el,
@@ -157,10 +161,11 @@ function ask({ title, lines = [], ok = '확인', cancel = '취소', danger = fal
       h('div', { class: 'sheet-btns' },
         h('button', { class: 'btn', type: 'button', text: cancel, onclick: () => dlg.close('') }),
         h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), type: 'button', text: ok, onclick: () => dlg.close('ok') })));
-    const answer = () => (fields || choice ? { value: field ? field.value.trim() : '', ...(choice ? { [choice.key]: picked } : {}), ...Object.fromEntries(extra.map((f) => [f.key, f.el.value.trim()])) } : (field ? field.value.trim() : true));
+    const answer = () => (fields || choice ? { value: field ? field.value.trim() : '', ...picked, ...Object.fromEntries(extra.map((f) => [f.key, f.el.value.trim()])) } : (field ? field.value.trim() : true));
     dlg.addEventListener('close', () => { dlg.remove(); resolve(dlg.returnValue === 'ok' ? answer() : null); });
     document.body.append(dlg);
     dlg.showModal();
+    segs[0]?.querySelector('.on')?.focus();   // 창이 열리면 첫 칸이 아니라 골라진 칸에 테두리(다른 등급을 고른 것처럼 보이지 않게)
   });
 }
 
@@ -573,18 +578,27 @@ function memberCard(m) {
 const GIFT_ALPHA = 'abcdefghijkmnpqrstuvwxyz23456789';
 const giftKeys = new Map();
 const giftKey = (id) => { if (!giftKeys.has(id)) giftKeys.set(id, [...crypto.getRandomValues(new Uint8Array(11))].map((x) => GIFT_ALPHA[x & 31]).join('')); return giftKeys.get(id); };
+//  등급 고르기(12/28 지원 님): 처음 값은 서버가 답한 산 요금제(PRO 를 산 분·엠베서더는 PRO, 나머지는 PLUS). 못 물으면 창을 열지 않는다(틀린 등급을 골라 두지 않게).
 async function giveGift(m) {
   const nick = mNick(m);
+  if (acting) return;
+  acting = { id: m.id, kind: 'gift-open' };
+  render();
+  let bought;
+  try { bought = (await bill('ops-gift-plan', { member: m.id })).plan; }
+  catch (err) { toast(err.message, true); return; }
+  finally { acting = null; render(); }
   const got = await ask({ title: `${nick}님에게 이용권을 선물할까요?`, ok: '선물하기',
-    lines: ['산 요금제 그대로 돈 없이 바로 늘려요. PRO를 산 분은 봇과 추억앨범이 같이 늘어요.', '아직 안 산 분은 봇 이용권이 늘어요.', '1월 1일 전에 주면 1월 1일부터 세요.', '회원의 내 신청에 "🎁 선물"로 보여요.'],
-    choice: { key: 'months', label: '이용권 기간', options: [['d7', '7일'], ['1', '1개월'], ['2', '2개월'], ['12', '1년']], value: '1' },
+    lines: ['고른 요금제로 돈 없이 바로 늘려요.', `PLUS는 ${bought === 'album' ? '추억앨범만' : '먼치킨만'}, PRO는 먼치킨과 추억앨범이 같이 늘어요.`, '1월 1일 전에 주면 1월 1일부터 세요.', '회원의 내 신청에 "🎁 선물"로 보여요.'],
+    choice: [{ key: 'tier', label: '요금제', options: [['plus', 'PLUS'], ['pro', 'PRO']], value: bought === 'bundle' ? 'pro' : 'plus' },
+      { key: 'months', label: '이용권 기간', options: [['d7', '7일'], ['1', '1개월'], ['2', '2개월'], ['12', '1년']], value: '1' }],
     input: '메모(운영자만 봐요, 비워도 돼요)' });
   if (got == null) return;
   acting = { id: m.id, kind: 'gift' };
   render();
   try {
     const span = got.months === 'd7' ? { days: 7 } : { months: Number(got.months) };   // 7일·2개월 — 12/13 친구 초대 이벤트(서버 v27)
-    const j = await bill('ops-gift', { member: m.id, ...span, key: giftKey(m.id), ...(got.value ? { note: got.value } : {}) });
+    const j = await bill('ops-gift', { member: m.id, tier: got.tier, ...span, key: giftKey(m.id), ...(got.value ? { note: got.value } : {}) });
     giftKeys.delete(m.id);
     const i = S.members.findIndex((x) => x.id === m.id);
     if (i >= 0 && j.member) S.members[i] = j.member;

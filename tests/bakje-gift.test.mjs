@@ -394,3 +394,94 @@ test('ops-gift v28: 늘리기 전 값 읽기가 끊기면 granted 비움 → 다
   assert.equal(ent(s, 'munchkin'), AFTER_JAN + 35 * DAY);
   assert.equal(ent(s, 'album'), AFTER_JAN + 40 * DAY);
 });
+
+// ── 등급 고르기(tier — 12/28 지원 님 선물 창에 PLUS·PRO 칸) ──
+test('선물 등급: PLUS 산 분·안 산 분께 PRO → 먼치킨과 추억앨범이 각각 자기 끝에서 늘어남 · 앨범 결제 끝나는 날도', async () => {
+  const s = proSetup('munchkin');   // 봇 5일 · 추억앨범 10일 남음
+  const r = ok(await gift(s, 'mOp', { tier: 'pro' }));
+  assert.equal(r.plan, 'bundle');
+  assert.equal(r.until, AFTER_JAN + 35 * DAY);
+  assert.equal(r.albumUntil, AFTER_JAN + 40 * DAY);
+  assert.equal(ent(s, 'munchkin'), AFTER_JAN + 35 * DAY);
+  assert.equal(ent(s, 'album'), AFTER_JAN + 40 * DAY);
+  assert.equal(paidUntil(s), AFTER_JAN + 40 * DAY);
+  assert.equal(gifts(s)[0].plan, 'bundle');
+  // 안 산 분(이용권·앨범 없음): 둘 다 지금부터 1개월
+  const n = setup({ now: AFTER_JAN });
+  const w = ok(await gift(n, 'mOp', { tier: 'pro' }));
+  assert.deepEqual([w.plan, w.until, w.albumUntil], ['bundle', AFTER_JAN + 30 * DAY, AFTER_JAN + 30 * DAY]);
+  assert.equal(gifts(n)[0].album, null);
+  // 추억앨범만 산 분도 PRO 면 둘 다
+  const a = proSetup('album');
+  assert.equal(ok(await gift(a, 'mOp', { tier: 'pro' })).plan, 'bundle');
+  assert.equal(ent(a, 'munchkin'), AFTER_JAN + 35 * DAY);
+});
+
+test('선물 등급: 먼치킨이 오래 남은 PLUS 분께 PRO 1개월 → 추억앨범은 1개월만(먼치킨 끝으로 뛰지 않음) · 1월 1일 전이면 1월 1일부터', async () => {
+  const s = setup({ now: BEFORE_DEC });
+  const far = K('2028-02-29T00:00');
+  s.T.bj_entitlements.push({ member: 'mDj', product: 'munchkin', until: far });
+  const r = ok(await gift(s, 'mOp', { tier: 'pro' }));
+  assert.equal(r.until, far + 30 * DAY);
+  assert.equal(r.albumUntil, JAN31);
+  // 7일도 각각
+  const d = setup({ now: BEFORE_DEC });
+  d.T.bj_entitlements.push({ member: 'mDj', product: 'munchkin', until: far });
+  const w = ok(await gift(d, 'mOp', { tier: 'pro', months: undefined, days: 7 }));
+  assert.deepEqual([w.until, w.albumUntil], [far + 7 * DAY, PAID_FROM + 7 * DAY]);
+  const y = setup({ now: BEFORE_DEC });
+  const z = ok(await gift(y, 'mOp', { tier: 'plus' }));
+  assert.deepEqual([z.plan, z.until, z.albumUntil], ['munchkin', JAN31, undefined]);
+});
+
+test('선물 등급: PRO 산 분께 PLUS → 먼치킨만 늘고 추억앨범은 줄거나 사라지지 않음 · 추억앨범만 산 분의 PLUS 는 지금처럼 추억앨범', async () => {
+  for (const plan of ['bundle', 'add-album', 'add-munchkin']) {
+    const s = proSetup(plan);
+    const kind = ok(await s.call('mDj', 'munchkin-pass')).kind;
+    const r = ok(await gift(s, 'mOp', { tier: 'plus' }));
+    assert.equal(r.plan, 'munchkin', plan);
+    assert.equal(r.albumUntil, undefined);
+    assert.equal(ent(s, 'munchkin'), AFTER_JAN + 35 * DAY);
+    assert.equal(ent(s, 'album'), AFTER_JAN + 10 * DAY, '추억앨범 그대로');
+    assert.equal(paidUntil(s), AFTER_JAN + 10 * DAY, '앨범 끝 그대로');
+    assert.equal(ok(await s.call('mDj', 'munchkin-pass')).kind, kind, '산 등급 그대로');
+    assert.equal(ok(await gift(s, 'mOp', { tier: 'pro', key: KEY2 })).plan, 'bundle');
+  }
+  const a = proSetup('album');
+  assert.equal(ok(await gift(a, 'mOp', { tier: 'plus' })).plan, 'album');
+  assert.equal(ent(a, 'munchkin'), AFTER_JAN + 5 * DAY);
+});
+
+test('선물 등급: 이상한 값은 400 · 운영자 아니면 403 — 아무것도 안 바뀜 · 두 번 눌러도, 등급을 바꿔 다시 눌러도 한 번', async () => {
+  const s = proSetup('munchkin');
+  const same = () => assert.deepEqual([gifts(s).length, ent(s, 'munchkin'), ent(s, 'album'), paidUntil(s)], [0, AFTER_JAN + 5 * DAY, AFTER_JAN + 10 * DAY, AFTER_JAN + 10 * DAY]);
+  for (const tier of ['', 'PRO', 'bundle', 'munchkin', 'album', 'add-album', null, 0, 1, true, ['pro'], { pro: 1 }, '__proto__']) {
+    assert.equal((await gift(s, 'mOp', { tier })).status, 400, JSON.stringify(tier));
+    same();
+  }
+  for (const who of ['mDj', 'mEtc', 'mKg']) {
+    assert.equal((await gift(s, who, { tier: 'pro' })).status, 403);
+    assert.equal((await s.call(who, 'ops-gift-plan', { member: 'mDj' })).status, 403);
+  }
+  same();
+  const [x, y] = await Promise.all([gift(s, 'mOp', { tier: 'pro' }), gift(s, 'mOp', { tier: 'pro' })]);
+  assert.deepEqual([x.status, y.status], [200, 200]);
+  const again = ok(await gift(s, 'mOp', { tier: 'plus', months: 12 }));
+  assert.deepEqual([again.again, again.plan], [true, 'bundle'], '처음 준 등급을 그대로 알려 줌');
+  assert.deepEqual([gifts(s).length, ent(s, 'munchkin'), ent(s, 'album')], [1, AFTER_JAN + 35 * DAY, AFTER_JAN + 40 * DAY]);
+});
+
+test('선물 창이 처음 골라 둘 등급(ops-gift-plan): 등급 없이 보냈을 때와 같은 결과 · 아무것도 안 바꿈 · 없는 회원 400', async () => {
+  for (const plan of ['munchkin', 'album', 'bundle', 'add-album', 'add-munchkin']) {
+    const s = proSetup(plan), before = JSON.stringify(s.T);
+    const p = ok(await s.call('mOp', 'ops-gift-plan', { member: 'mDj' })).plan;
+    assert.equal(JSON.stringify(s.T.bj_orders) + JSON.stringify(s.T.bj_entitlements), JSON.stringify(JSON.parse(before).bj_orders) + JSON.stringify(JSON.parse(before).bj_entitlements));
+    const old = ok(await gift(s, 'mOp', {}));
+    const n = proSetup(plan);
+    const now = ok(await gift(n, 'mOp', { tier: p === 'bundle' ? 'pro' : 'plus' }));
+    assert.deepEqual([now.plan, now.until, now.albumUntil], [old.plan, old.until, old.albumUntil], plan);
+  }
+  const s = setup({ now: BEFORE_DEC });
+  assert.equal(ok(await s.call('mOp', 'ops-gift-plan', { member: 'mDj' })).plan, 'munchkin');
+  for (const member of ['없는회원', '', null, 5]) assert.equal((await s.call('mOp', 'ops-gift-plan', { member })).status, 400);
+});

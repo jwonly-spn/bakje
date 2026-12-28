@@ -422,13 +422,15 @@ const MUNCHKIN_PLANS = ['munchkin', 'bundle', 'add-munchkin'];
 //  · PLUS 봇(munchkin)·산 적 없음 → 'munchkin'(v27 까지와 같음)
 //  album = 늘릴 추억앨범: 지금도 가진 앨범 중 결제 끝나는 날(paid_until)이 있는 것만 — 마지막 신청의 앨범이 우선, 아니면 끝나는 날이 가장 늦은 것.
 //   paid_until 이 비어 있는 앨범(시범 — 검사 안 함)은 건드리지 않음(선물로 끝나는 날이 새로 생기지 않게). 없으면 null(추억앨범 이용권 기간만 늘림)
+//  tier(12/28 지원 님 선물 창에서 등급 고르기 "바로 고쳐"): 'pro' → 늘 bundle · 'plus' → 봇만(추억앨범만 산 분은 지금처럼 추억앨범) · 없으면(옛 화면) 산 요금제 그대로
 const GIFT_DAYS = 7;
-async function giftPlanOf(member: string): Promise<{ plan: string; album: string | null }> {
+async function giftPlanOf(member: string, tier?: string): Promise<{ plan: string; album: string | null }> {
   const [last, amb, owns]: any = await Promise.all([
     q(db.from('bj_orders').select('plan,album').eq('member', member).eq('state', 'paid').neq('pay', 'gift').order('done', { ascending: false }).limit(1)),
     isAmb(member), ownsOf(member)]);
   const o = last?.[0];
-  const plan = amb || (o && o.plan !== 'munchkin' && o.plan !== 'album') ? 'bundle' : o?.plan === 'album' ? 'album' : 'munchkin';
+  const bought = amb || (o && o.plan !== 'munchkin' && o.plan !== 'album') ? 'bundle' : o?.plan === 'album' ? 'album' : 'munchkin';
+  const plan = tier === 'pro' ? 'bundle' : tier === 'plus' && bought === 'bundle' ? 'munchkin' : bought;
   if (plan === 'munchkin' || !owns.length) return { plan, album: null };
   const rows: any[] = await q(db.from('bj_albums').select('id,paid_until').in('id', owns));
   const paid = rows.filter((a) => a.paid_until != null).sort((a, b) => Number(b.paid_until) - Number(a.paid_until));
@@ -2324,6 +2326,14 @@ async function handle(req: Request, now: number) {
     //  · key(화면이 창을 열 때 만든 11자 — 성공할 때까지 같은 값)로 신청 번호 'o'+key → 두 번 눌러도·답이 끊겨 다시 보내도 선물은 한 번(again true · 늘리지 않음)
     //  · granted 를 조건부로 채운 요청만 늘림(동시에 두 번 와도 한 번) — 늘리다 실패하면 granted 를 비우고 503(같은 key 로 다시 누르면 그때 늘림)
     //  · 막힌 계정·탈퇴(회원 없음) → 400 · 확인할 것(pay bank)·현금영수증·카드 확인·예약 작업 다시 늘리기(pay card)에 안 섞임 · 메모는 운영자 답(opsOut)에만
+    //  tier('plus' | 'pro' — 12/28): 운영자가 고른 등급(giftPlanOf). 다른 값이면 400 · 없으면 산 요금제 그대로(옛 화면)
+    // 선물 창이 처음 골라 둘 등급: {member} → {plan} (산 요금제 — 아무것도 바꾸지 않음)
+    case 'ops-gift-plan': {
+      const id = typeof b.member === 'string' ? b.member : '';
+      const who: any = id ? await q(db.from('bj_members').select('id').eq('id', id).maybeSingle()) : null;
+      if (!who) throw fail(400, '회원을 찾을 수 없어요(탈퇴했을 수 있어요).');
+      return { ok: true, plan: (await giftPlanOf(id)).plan };
+    }
     case 'ops-gift': {
       const id = typeof b.member === 'string' ? b.member : '';
       // v27(12/13 친구 초대 이벤트 — 지원 님 "선물에 7일 2개월 을 더하는 서버고침도 해"): 개월 1·2·12 또는 days 7.
@@ -2331,6 +2341,7 @@ async function handle(req: Request, now: number) {
       const byDays = b.days != null, days = byDays && typeof b.days === 'number' ? b.days : 0;   // 숫자 7 만(검토 낮음 B)
       const months = byDays ? 0 : Number(b.months);
       if (byDays ? (days !== 7 || b.months != null) : (months !== 1 && months !== 2 && months !== 12)) throw fail(400, '기간을 골라 주세요.');   // 날 수와 개월을 같이 보내면 거절(검토 낮음 A)
+      if (b.tier !== undefined && b.tier !== 'plus' && b.tier !== 'pro') throw fail(400, 'PLUS와 PRO 중에서 골라 주세요.');
       const key = typeof b.key === 'string' && /^[a-z0-9]{11}$/.test(b.key) ? b.key : '';
       if (!key) throw fail(400, '선물 번호가 올바르지 않아요. 창을 닫고 다시 해 주세요.');
       const who: any = id ? await q(db.from('bj_members').select('id,nickname,state').eq('id', id).maybeSingle()) : null;
@@ -2338,7 +2349,7 @@ async function handle(req: Request, now: number) {
       if (who.state === 'banned') throw fail(400, '이용이 막힌 계정에는 선물할 수 없어요.');
       const oid = 'o' + key;
       // v28(12/13 지원 님 "응 산 요금제에 맞춰서 고쳐"): 산 요금제 그대로 늘림 — PRO 면 봇 + 추억앨범, PLUS 추억앨범만이면 추억앨범, 그 밖(PLUS 봇·산 적 없음)은 봇
-      const gp = await giftPlanOf(id);
+      const gp = await giftPlanOf(id, b.tier);
       const main = gp.plan === 'album' ? 'album' : 'munchkin';   // 답 until·7일 줄의 until_to 가 가리키는 이용권
       // 날 수 선물의 끝나는 때(줄에 보이는 날): 지금·남은 끝·1월 1일 중 늦은 때부터 days 일(1월 1일 전이면 1월 1일부터 — 개월 선물과 같음) · 실제 늘리기는 이용권마다(grantOrder giftDays)
       const dayEnd = days ? Math.max(now, (await entsOf(id))[main] || 0, PAID_FROM) + days * DAY : null;
@@ -2537,7 +2548,7 @@ function makeHandler(deps: { db: any; env: (k: string) => string | undefined; fe
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const route = new URL(req.url).pathname.replace(/^.*?\/bakje-billing\/?/, '').replace(/\/+$/, '');
     try {
-      if (req.method === 'GET' && route === 'health') return json(200, { ok: true, v: 12, giftDays: true, giftPlan: true, year: true, addon: true, push: true, newAlbum: true, albumGate: true, munchkinPass: true, card: true, receipt: true, amb: true, opMsg: true, opMsgAll: true, sub: true, freeAlbum: true });
+      if (req.method === 'GET' && route === 'health') return json(200, { ok: true, v: 12, giftDays: true, giftPlan: true, giftTier: true, year: true, addon: true, push: true, newAlbum: true, albumGate: true, munchkinPass: true, card: true, receipt: true, amb: true, opMsg: true, opMsgAll: true, sub: true, freeAlbum: true });
       // 예약 작업(pg_cron bj-renew — 과제 4): 열쇠가 없거나 다르면 401 {ok:false} · 답은 수만
       if (req.method === 'POST' && route === 'renew-run') {
         if (!(await renewKeyOk(req))) return await denied('renew', '열쇠');
