@@ -355,7 +355,8 @@ async function memberRow(id: string) {
     q(db.from('bj_album_owners').select('member').eq('member', id)),
     q(db.from('bj_entitlements').select('member,product,until').eq('member', id)),
     q(db.from('bj_ambassadors').select('member,since,note').eq('member', id))]);
-  return memberOut(m, devs, owns, ents, ambs, await spoonMap(devs));
+  const gifts: any[] = await q(db.from('bj_orders').select('member').eq('member', id).eq('pay', 'gift').eq('state', 'paid'));
+  return { ...memberOut(m, devs, owns, ents, ambs, await spoonMap(devs)), ...giftCount(gifts, id) };
 }
 // ── 운영자 메시지(v17, 2026-11-28 밤 — 사용자 "답장 기능 없이 내가 메세지 보내고, 그 사람이 확인하기 누르면 나한테 확인했음") ──
 // 표 bj_op_messages(id 번호 · member 받는 회원 · body 글 · created 보낸 때 · by_member 보낸 운영자 · delivered 봇에 처음 닿은 때 · seen [확인했어요] 누른 때).
@@ -432,6 +433,75 @@ async function giftAlbumUntil(member: string, now: number): Promise<number> {
   const got: any = await q(db.from('bj_orders').select('id').eq('member', member).eq('state', 'paid').eq('pay', 'gift').in('plan', ['bundle', 'album']).limit(1));
   return got?.length ? until : 0;
 }
+// ── 이용권 선물 취소(ops-gift-cancel, 12/30 지원 님 "이용권 선물 취소 기능만들어") ──
+// 이용권은 끝나는 날 하나로만 남아서, 그 회원에게 늘린 신청을 받은 차례대로 다시 세어 본다(giftRun — grantOrder 와 같은 셈).
+//  · 취소한 선물은 취소한 때까지만 쓴 것으로 세고(아직 시작 전이면 없던 것), 뒤에 붙은 산 이용권·다른 선물은 제 날 수 그대로 앞으로 당겨진다.
+//  · 다시 센 날이 지금 저장된 날과 다르면(누가 따로 고침) 고치지 않고 멈춘다. 고칠 때는 다시 센 두 날의 차이만큼만 뺀다.
+const GIFT_GAP = 10 * 60000;   // 신청의 때와 실제로 늘린 때가 어긋나는 만큼(같은 날로 봄)
+const GIFT_USED = '이미 다 쓴 선물이라 취소할 수 없어요.';
+const GIFT_ODD = '이용권 날짜가 받은 기록과 달라서 멈췄어요. 아무것도 바뀌지 않았어요.';
+const GIFT_SUB = '자동 갱신을 켠 분이라 취소할 수 없어요. 결제일과 이용권이 어긋날 수 있어요.';
+const GIFT_MOVED = '방금 이용권 기간이 바뀌었어요. 창을 닫고 다시 해 주세요.';
+const giftAt = (o: any) => Number(o.granted ?? o.done ?? o.created);
+// cut = {id, at}: 그 선물을 at 에 취소한 것으로 셈(Infinity 면 취소하지 않은 것) · upto: 그때까지 늘린 것만
+function giftRun(orders: any[], product: string, cut: { id: string; at: number }, start = 0, upto = Infinity): number {
+  let cur = start;
+  const rows = orders.filter((o) => PLANS[o.plan]?.products.includes(product) && giftAt(o) <= upto)
+    .sort((a, b) => giftAt(a) - giftAt(b) || Number(a.created) - Number(b.created) || (a.id < b.id ? -1 : 1));
+  for (const o of rows) {
+    const t = giftAt(o), base = Math.max(t, cur, PAID_FROM);
+    const end = Number(o.months) ? plusMonths(base, Number(o.months)) : o.pay === 'gift' ? base + GIFT_DAYS * DAY : Math.max(cur, Number(o.until_to) || t);
+    const stop = o.id === cut.id ? cut.at : o.state === 'canceled' ? Number(o.done) : Infinity;
+    cur = stop >= end ? end : stop <= base ? cur : stop;
+  }
+  return cur;
+}
+type GiftSet = { table: string; key: Record<string, string>; col: string; from: number; to: number | null };
+// 취소하면 바뀔 것 — sets: 고칠 줄 · again: 이미 취소대로 되어 있음. 안 되는 까닭은 Fail 로.
+async function giftCancelPlan(g: any, now: number): Promise<{ sets: GiftSet[]; again: boolean }> {
+  const at = g.state === 'canceled' ? Number(g.done) : now;
+  const real = (list: any[]) => list.filter((o) => o.state === 'paid' || (o.pay === 'gift' && o.granted != null));
+  const mine = real(await q(db.from('bj_orders').select('*').eq('member', g.member).in('state', ['paid', 'canceled'])));
+  const ents = await entsOf(g.member);
+  const products = PLANS[g.plan].products;
+  const keep = { id: g.id, at: Infinity }, cut = { id: g.id, at };
+  const sets: GiftSet[] = [];
+  let touched = 0;
+  const put = (act: number, old: number, next: number, set: Omit<GiftSet, 'from' | 'to'>, none: number | null) => {
+    if (old - next < GIFT_GAP) return;
+    touched++;
+    if (Math.abs(Math.max(act, FREE_END) - Math.max(next, FREE_END)) < GIFT_GAP) return;   // 이미 취소대로(앞서 하다 끊긴 것)
+    if (Math.abs(act - old) >= GIFT_GAP) throw fail(409, GIFT_ODD);
+    sets.push({ ...set, from: act, to: next > FREE_END ? act - (old - next) : none });
+  };
+  for (const p of products) put(ents[p] || 0, giftRun(mine, p, keep), giftRun(mine, p, cut), { table: 'bj_entitlements', key: { member: g.member, product: p }, col: 'until' }, null);
+  if (products.includes('album')) {
+    const ids = [...new Set([...await ownsOf(g.member), g.album].filter(Boolean))] as string[];
+    const albums: any[] = ids.length ? await q(db.from('bj_albums').select('id,note,created,paid_until').in('id', ids)) : [];
+    const on: any[] = ids.length ? real(await q(db.from('bj_orders').select('*').in('album', ids).in('state', ['paid', 'canceled']))) : [];
+    for (const a of albums) {
+      if (a.paid_until == null) continue;   // 끝나는 날이 없는 앨범(시범)은 선물도 안 건드렸다
+      const rows = on.filter((o) => o.album === a.id);
+      // PRO 를 선물받아 만든 앨범은 만들 때의 추억앨범 이용권 끝에서 시작했다(amb-album)
+      const run = (c: typeof cut) => giftRun(rows, 'album', c, a.note === GIFT_ALBUM_NOTE ? Math.max(FREE_END, giftRun(mine, 'album', c, 0, Number(a.created))) : FREE_END);
+      put(Number(a.paid_until), run(keep), run(cut), { table: 'bj_albums', key: { id: a.id }, col: 'paid_until' }, FREE_END);
+    }
+  }
+  if (!touched) throw fail(409, GIFT_USED);
+  if (sets.length) {
+    const subs: any[] = await q(db.from('bj_subs').select('plan').eq('member', g.member).eq('state', 'active').eq('test_only', false));
+    if (subs.some((s) => PLANS[s.plan]?.products.some((p) => products.includes(p)))) throw fail(409, GIFT_SUB);
+  }
+  return { sets, again: !sets.length };
+}
+// 읽은 값 그대로일 때만 고침(그새 바뀌었으면 false)
+async function giftPut(s: GiftSet, from: number | null, to: number | null): Promise<boolean> {
+  if (from == null) { await q(db.from(s.table).upsert({ ...s.key, [s.col]: to })); return true; }
+  let b: any = to == null ? db.from(s.table).delete() : db.from(s.table).update({ [s.col]: to });
+  for (const [k, v] of Object.entries(s.key)) b = b.eq(k, v);
+  return (await q<any[]>(b.eq(s.col, from).select(s.col)))?.length > 0;
+}
+const giftCount = (list: any[], id: string) => { const n = list.filter((o) => o.member === id).length; return n ? { gifts: n } : {}; };   // 회원 탭 [선물 취소] 단추
 async function giftPlanOf(member: string, tier?: string): Promise<{ plan: string; album: string | null }> {
   const [last, amb, owns]: any = await Promise.all([
     q(db.from('bj_orders').select('plan,album').eq('member', member).eq('state', 'paid').neq('pay', 'gift').order('done', { ascending: false }).limit(1)),
@@ -2296,7 +2366,8 @@ async function handle(req: Request, now: number) {
         q(db.from('bj_entitlements').select('member,product,until').limit(10000)),
         q(db.from('bj_ambassadors').select('member,since,note').limit(2000))]);
       const spoonOf = await spoonMap(devs);
-      return { ok: true, members: ms.map((m: any) => memberOut(m, devs, owns, ents, ambs, spoonOf)) };
+      const gifts: any[] = await q(db.from('bj_orders').select('member').eq('pay', 'gift').eq('state', 'paid').limit(10000));
+      return { ok: true, members: ms.map((m: any) => ({ ...memberOut(m, devs, owns, ents, ambs, spoonOf), ...giftCount(gifts, m.id) })) };
     }
     // 엠베서더 주기·풀기(2026-11-28): {member, on: true|false, note?} — on 이면 줄을 넣고(이미 있으면 처음 준 때 그대로), false 면 지운다 → {member: 회원 탭 한 줄}
     //  v19(11/29 사용자 "엠베서더 줄 때 앨범도 같이 열어줘"): on + album {label, name?} 이면 앨범도 같이 — amb-album 과 같은 앨범(메모 '먼치킨 엠베서더' · 결제 끝나는 날 FREE_END · 주인·DJ·봇 잇기).
@@ -2370,6 +2441,7 @@ async function handle(req: Request, now: number) {
       if (put.error) {
         if (put.error.code !== '23505') { console.error('이용권 선물', put.error.code); throw fail(503, BROKEN); }
         const had: any = await q(db.from('bj_orders').select('*').eq('id', oid).maybeSingle());
+        if (had?.pay === 'gift' && had.state === 'canceled') throw fail(409, '취소한 선물이에요. 창을 닫고 다시 해 주세요.');
         if (!had || had.pay !== 'gift' || had.member !== id) throw fail(409, '선물 번호가 겹쳤어요. 창을 닫고 다시 해 주세요.');
         again = true;
       }
@@ -2415,6 +2487,47 @@ async function handle(req: Request, now: number) {
       // plan = 늘린 요금제(munchkin·bundle·album — 화면 "먼치킨 PRO로 늘렸어요") · until = 봇(추억앨범만이면 추억앨범) 끝 · albumUntil = PRO 의 추억앨범 끝
       return { ok: true, order: opsOut(o || row), plan, until: endOf(mainOf), ...(plan === 'bundle' ? { albumUntil: endOf('album') } : {}),
         member: await memberRow(id), ...(again && !claim?.[0] ? { again: true } : {}) };
+    }
+    // 취소할 수 있는 선물 목록(12/30): {member} → gifts: [신청 줄 + after(취소하면 남는 끝나는 날)] · why = 못 하는 까닭(고를 것이 없을 때 보여 줌)
+    case 'ops-gift-list': {
+      const id = typeof b.member === 'string' ? b.member : '';
+      const rows: any[] = id ? await q(db.from('bj_orders').select('*').eq('member', id).eq('pay', 'gift').eq('state', 'paid').not('granted', 'is', null).order('created', { ascending: false })) : [];
+      const gifts: any[] = [];
+      let why = rows.length ? GIFT_USED : '취소할 선물이 없어요.';
+      for (const g of rows) {
+        try {
+          const { sets } = await giftCancelPlan(g, now);
+          const after = Object.fromEntries(sets.filter((s) => s.table === 'bj_entitlements').map((s) => [s.key.product, s.to]));
+          gifts.push({ ...opsOut(g), after });
+        } catch (e) { if (!(e instanceof Fail) || e.status !== 409) throw e; if (e.message !== GIFT_USED) why = e.message; }
+      }
+      return { ok: true, gifts, ...(gifts.length ? {} : { why }) };
+    }
+    // 이용권 선물 취소(12/30): {member, id} → 선물로 남은 날만 뺀다(giftCancelPlan). 두 번 눌러도 한 번(again) · 하다 끊겨도 다시 누르면 이어서 끝낸다
+    case 'ops-gift-cancel': {
+      const id = typeof b.member === 'string' ? b.member : '', oid = typeof b.id === 'string' ? b.id : '';
+      const g: any = id && oid ? await q(db.from('bj_orders').select('*').eq('id', oid).eq('member', id).eq('pay', 'gift').not('granted', 'is', null).maybeSingle()) : null;
+      if (!g || (g.state !== 'paid' && g.state !== 'canceled')) throw fail(404, '선물을 찾을 수 없어요.');
+      // 막 취소한 것은 먼저 온 요청이 아직 빼는 중일 수 있어 손대지 않는다(끊긴 것 이어 하기는 30초 뒤부터)
+      if (g.state === 'canceled' && now - Number(g.done) < 30000) return { ok: true, again: true, order: opsOut(g), member: await memberRow(id) };
+      const plan = await giftCancelPlan(g, now);
+      if (g.state === 'paid') {
+        const claim: any[] = await q(db.from('bj_orders').update({ state: 'canceled', done: now }).eq('id', oid).eq('state', 'paid').select('id'));
+        if (!claim?.length) return { ok: true, again: true, member: await memberRow(id) };   // 같은 때 두 번 눌림 — 먼저 온 쪽이 뺀다
+      }
+      const did: GiftSet[] = [];
+      try {
+        for (const s of plan.sets) { if (!await giftPut(s, s.from, s.to)) throw fail(409, GIFT_MOVED); did.push(s); }
+      } catch (e) {
+        // 뺀 것을 되돌린 뒤에만 선물을 살린다. 되돌리다 끊기면 취소로 남고, 다시 누르면 남은 것만 뺀다
+        try {
+          for (const s of did) if (!await giftPut(s, s.to, s.from)) throw e;
+          if (g.state === 'paid') await q(db.from('bj_orders').update({ state: 'paid', done: g.done }).eq('id', oid).eq('state', 'canceled'));
+        } catch (r) { console.error('이용권 선물 취소 되돌리기', errName(r)); }
+        throw e;
+      }
+      const o: any = await q(db.from('bj_orders').select('*').eq('id', oid).maybeSingle());
+      return { ok: true, order: opsOut(o || g), member: await memberRow(id), ...(g.state === 'canceled' && plan.again ? { again: true } : {}) };
     }
     // 운영자 메시지 보내기(v17): {member, body} → {msg}. 글은 msgBody 로 다듬는다(줄바꿈은 둠 · 1~500자). 봇은 다음 report(5분 안) 때 받는다.
     case 'ops-msg-send': {
@@ -2558,7 +2671,7 @@ function makeHandler(deps: { db: any; env: (k: string) => string | undefined; fe
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const route = new URL(req.url).pathname.replace(/^.*?\/bakje-billing\/?/, '').replace(/\/+$/, '');
     try {
-      if (req.method === 'GET' && route === 'health') return json(200, { ok: true, v: 12, giftDays: true, giftPlan: true, giftTier: true, giftAlbum: true, year: true, addon: true, push: true, newAlbum: true, albumGate: true, munchkinPass: true, card: true, receipt: true, amb: true, opMsg: true, opMsgAll: true, sub: true, freeAlbum: true });
+      if (req.method === 'GET' && route === 'health') return json(200, { ok: true, v: 12, giftDays: true, giftPlan: true, giftTier: true, giftAlbum: true, giftCancel: true, year: true, addon: true, push: true, newAlbum: true, albumGate: true, munchkinPass: true, card: true, receipt: true, amb: true, opMsg: true, opMsgAll: true, sub: true, freeAlbum: true });
       // 예약 작업(pg_cron bj-renew — 과제 4): 열쇠가 없거나 다르면 401 {ok:false} · 답은 수만
       if (req.method === 'POST' && route === 'renew-run') {
         if (!(await renewKeyOk(req))) return await denied('renew', '열쇠');

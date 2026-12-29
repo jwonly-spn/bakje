@@ -14,7 +14,7 @@ const isGift = (o) => o.pay === 'gift';
 const payerText = (o) => (isCard(o) ? '카드 결제' : isGift(o) ? '선물' : o.payer);
 // 돈이 들어왔는데 이용권을 주지 않은 카드 신청(취소한 뒤 결제됨 · 금액이 다름): payAt 이 있고 결제됨·테스트가 아님 → 포트원 콘솔에서 환불 확인
 const refundCheck = (o) => isCard(o) && o.payAt && o.state !== 'paid' && o.state !== 'test';
-const stateText = (o) => (refundCheck(o) ? '⚠️ 환불 확인' : isCard(o) && o.state === 'paid' ? '💳 결제됨' : isGift(o) ? '🎁 선물' : STATE[o.state] || o.state);
+const stateText = (o) => (refundCheck(o) ? '⚠️ 환불 확인' : isCard(o) && o.state === 'paid' ? '💳 결제됨' : isGift(o) ? (o.state === 'canceled' ? '🎁 선물 취소' : '🎁 선물') : STATE[o.state] || o.state);
 const app = document.getElementById('app');
 const ls = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
@@ -139,7 +139,7 @@ function ask({ title, lines = [], ok = '확인', cancel = '취소', danger = fal
     const field = input ? h('input', { class: 'field', type: 'text', placeholder: input, maxlength: '200' }) : null;
     const choices = choice ? [].concat(choice) : [], picked = {};
     const segs = choices.map((c) => {
-      const seg = h('div', { class: 'seg small-seg', role: 'radiogroup', 'aria-label': c.label });
+      const seg = h('div', { class: 'seg small-seg' + (c.stack ? ' stack' : ''), role: 'radiogroup', 'aria-label': c.label });
       picked[c.key] = String(c.value);
       for (const [v, label] of c.options) {
         const b = h('button', { type: 'button', role: 'radio', class: v === picked[c.key] ? 'on' : '', 'aria-checked': String(v === picked[c.key]), text: label,
@@ -569,7 +569,9 @@ function memberCard(m) {
     h('div', { class: 'card-btns' + (amb ? ' even' : ' one') }, msgBtn, amb),
     // 이용권 선물(합침 고침 라운드 1): 운영자·막힌 계정은 없음(운영자는 늘 무료 · 막힌 계정은 서버도 400)
     !m.admin && m.state !== 'banned' ? h('div', { class: 'card-btns one' }, h('button', { class: 'btn', type: 'button', disabled: !!acting, 'aria-label': `${mNick(m)}님에게 이용권 선물하기`,
-      text: busy && acting.kind === 'gift' ? '선물하는 중…' : '🎁 이용권 선물', onclick: () => giveGift(m) })) : null);
+      text: busy && acting.kind === 'gift' ? '선물하는 중…' : '🎁 이용권 선물', onclick: () => giveGift(m) })) : null,
+    m.gifts ? h('div', { class: 'card-btns one' }, h('button', { class: 'btn', type: 'button', disabled: !!acting, 'aria-label': `${mNick(m)}님에게 준 선물 취소하기`,
+      text: busy && acting.kind === 'gift-cancel' ? '취소하는 중…' : '선물 취소', onclick: () => cancelGift(m) })) : null);
 }
 // 이용권 선물(합침 고침 라운드 1 — 1/1 미리 해 보기 ③-3 · 시즌 2 1등 등, bakje-billing ops-gift): 산 요금제 그대로(v28 — PRO 면 봇 + 추억앨범 · PLUS 추억앨범만이면 추억앨범 · PLUS 봇·산 적 없음은 봇) · 7일/1개월/2개월/1년 · 메모 한 줄(운영자만 봄)
 //  돈 없이 바로 늘어나요(1월 1일 전이면 1월 1일부터 셈 — 계좌이체 확인과 같음). 회원의 내 신청·처리한 것에 "🎁 선물".
@@ -611,6 +613,40 @@ async function giveGift(m) {
     if (err.status >= 400 && err.status < 500) giftKeys.delete(m.id);
     toast(err.message, true);
   } finally { acting = null; render(); }
+}
+// 이용권 선물 취소(12/30 지원 님 "이용권 선물 취소 기능만들어" — ops-gift-list·ops-gift-cancel): 선물로 남은 날만 빼고 산 이용권·다른 선물은 그대로.
+const giftName = (g) => `${PLAN[g.plan] || g.plan} ${g.months ? period(g) : '7일'} · ${day(g.created)} 선물`;
+async function cancelGift(m) {
+  if (acting) return;
+  const nick = mNick(m);
+  const busyWith = (v) => { acting = v; render(); };
+  busyWith({ id: m.id, kind: 'gift-open' });
+  let list;
+  try {
+    const j = await bill('ops-gift-list', { member: m.id });
+    list = j.gifts;
+    if (!list.length) { toast(j.why, true); return; }
+  } catch (err) { toast(err.message, true); return; }
+  finally { busyWith(null); }
+  let g = list[0];
+  if (list.length > 1) {
+    const got = await ask({ title: `${nick}님에게 준 선물 중 무엇을 취소할까요?`, ok: '다음', cancel: '닫기',
+      choice: [{ key: 'id', label: '선물', stack: true, options: list.map((x) => [x.id, giftName(x)]), value: g.id }] });
+    if (!got) return;
+    g = list.find((x) => x.id === got.id);
+  }
+  const left = Object.entries(g.after).map(([p, t]) => `${p === 'album' ? '추억앨범' : '먼치킨'}: ${t ? endDay(t) + '까지 남아요' : '이용권이 없어져요'}`);
+  const yes = await ask({ title: `${nick}님에게 준 선물을 취소할까요?`, danger: true, ok: '선물 취소하기', cancel: '닫기',
+    lines: [giftName(g), ...(g.note ? ['메모 ' + g.note] : []), '선물로 남은 날만 빼요. 직접 산 이용권과 다른 선물은 그대로예요.', ...left] });
+  if (!yes || acting) return;
+  busyWith({ id: m.id, kind: 'gift-cancel' });
+  try {
+    const j = await bill('ops-gift-cancel', { member: m.id, id: g.id });
+    const i = S.members.findIndex((x) => x.id === m.id);
+    if (i >= 0 && j.member) S.members[i] = j.member;
+    toast(j.again ? '이미 취소한 선물이에요' : `${nick}님에게 준 선물을 취소했어요`);
+  } catch (err) { toast(err.message, true); }
+  finally { busyWith(null); }
 }
 // 앨범 주소 이름 추천(2026-11-29 사용자 "엠베서더 줄 때 앨범도 같이 열어줘"): 닉네임(없으면 스푼 닉네임)에서 한글·영어·숫자만 → 소문자 15자
 //  예) "긴 새벽⸝⸝ ☾" → "긴새벽". 서버 labelOf 가 다시 검사한다(예약어·이미 쓰는 주소 등).

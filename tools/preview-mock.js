@@ -365,7 +365,15 @@
         }
         case 'ops-billing': ops.billing = { ...ops.billing, bank: b.bank, number: b.number, holder: b.holder, prices: b.prices, year: b.year }; save(); return reply({ ok: true, billing: ops.billing });
         case 'push-list': return reply({ ok: true, devices: ops.devices });
-        case 'ops-members': return reply({ ok: true, members: ops.members || [] });
+        case 'ops-members': (ops.members || []).slice(0, 2).forEach((m, i) => { m.gifts ??= 2 - i; }); return reply({ ok: true, members: ops.members || [] });
+        // 선물 취소(12/30): 밤톨 = 선물 둘(고르기) · 다른 분 = 하나 — 지어낸 값
+        case 'ops-gift-list': {
+          const jan = Date.parse('2027-01-01T00:00:00+09:00'), D = 86400000;
+          const all = [{ id: 'ogift000001', plan: 'bundle', months: 1, pay: 'gift', state: 'paid', created: jan - 2 * D, note: '이벤트 참여', after: { munchkin: jan + 37 * D, album: null } },
+            { id: 'ogift000002', plan: 'munchkin', months: 0, pay: 'gift', state: 'paid', created: jan - 9 * D, note: '', after: { munchkin: jan + 60 * D } }];
+          return reply({ ok: true, gifts: b.member === ops.members[0].id ? all : all.slice(0, 1) });
+        }
+        case 'ops-gift-cancel': { const m = ops.members.find((x) => x.id === b.member); m.gifts = (m.gifts || 1) - 1; return reply({ ok: true, member: { ...m } }); }
         case 'ops-gift-plan':
         case 'ops-gift': {   // 서버 ops-gift 와 같은 답 모양(v28 산 요금제 그대로 · 1/1 전이면 1/1 부터 + 30일·360일 · 7일은 이용권마다 · 같은 key 면 again)
           const m = (ops.members || []).find((x) => x.id === b.member);
