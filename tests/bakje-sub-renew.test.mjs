@@ -7,8 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   loadBilling, fakeDb, setupBilling as setup, billingKey, payment, ok, row, entOf, sha, assertNoSecrets,
-  SUB_LIVE, BILLING, PAYER, MEMBERS, DAY, SUB_DATA_KEY, RENEW_KEY, STORE, BILL_TEST_CHANNEL
-} from './helpers/billing-fakes.mjs';
+  SUB_LIVE, BILLING, PAYER, MEMBERS, DAY, SUB_DATA_KEY, RENEW_KEY, STORE, BILL_TEST_CHANNEL, monthEnd } from './helpers/billing-fakes.mjs';
 
 const K = (s) => Date.parse(s + ':00+09:00');   // 'YYYY-MM-DDTHH:mm' 한국 시각
 const NOW = K('2027-01-28T10:00');               // 1/1 전에 켠 1개월 자동 갱신의 다음 결제(설계안 4장)
@@ -115,11 +114,11 @@ test('다음 결제: active·1회차·next_at 1/28 10:00·끝 1/31 → 그 차�
   assert.equal(p[0].url, `https://api.portone.io/payments/${encodeURIComponent(o.pay_id)}/billing-key`);
   assert.deepEqual(p[0].body, { storeId: STORE, billingKey: keys[0].billingKey, orderName: '먼치킨 PLUS (봇) 이용권 1개월 정기결제',
     customer: { id: 'mDj', name: { full: PAYER.name }, phoneNumber: PAYER.phone, email: PAYER.email }, amount: { total: 3000 }, currency: 'KRW' });
-  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-02T00:00'));
+  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-01T00:00'));
   const sub = subOf(s, 'srenew000001');
   assert.equal(sub.cycle, 2);
   assert.equal(sub.state, 'active');
-  assert.equal(sub.next_at, K('2027-02-27T10:00'));
+  assert.equal(sub.next_at, K('2027-02-26T10:00'));
   assert.equal(sub.tries, 0);
   assert.equal(sub.lock_at, null, '잠금 풂');
   assert.equal(s.net.hooks.filter((t) => t.startsWith('🔁 자동 결제 3,000원')).length, 1);
@@ -140,7 +139,7 @@ test('동시 두 번(시험 4): 포트원 늦춤 + renew-run 두 번 동시 → 
   assert.equal(subOrders(s, 'srenew000001').length, 1);
   assert.equal(subOf(s, 'srenew000001').cycle, 2);
   assert.equal(subOf(s, 'srenew000001').lock_at, null);
-  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-02T00:00'));
+  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-01T00:00'));
   noSecrets(s, keys);
 });
 
@@ -166,10 +165,10 @@ test('답 끊김(시험 5): 첫 차례 POST·GET 모두 끊김(결제는 PAID) �
   assert.equal(posts(s).length, 1, '새로 결제하지 않음');
   assert.equal(row(s, os[0].id).state, 'paid');
   assert.equal(subOrders(s, 'srenew000001').length, 1);
-  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-02T00:00'));
+  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-01T00:00'));
   sub = subOf(s, 'srenew000001');
   assert.equal(sub.cycle, 2);
-  assert.equal(sub.next_at, K('2027-02-27T10:00'));
+  assert.equal(sub.next_at, K('2027-02-26T10:00'));
   noSecrets(s, keys);
 });
 
@@ -233,8 +232,8 @@ test('그새 더 삼(시험 7·P6): 1/20 계좌이체 먼치킨 1개월 ops-conf
   const { s, keys } = await prep({ subs: [['srenew000001', 'mDj']], ents: MUNCHKIN_END, orders: [bank] });
   s.setNow(K('2027-01-20T12:00'));
   ok(await s.call('mOp', 'ops-confirm', { id: 'obank0000001' }));
-  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-02T00:00'));
-  assert.equal(subOf(s, 'srenew000001').next_at, K('2027-02-27T10:00'));
+  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-01T00:00'));
+  assert.equal(subOf(s, 'srenew000001').next_at, K('2027-02-26T10:00'));
   s.setNow(NOW);
   assert.deepEqual(await run(s), ZERO);
   assert.equal(posts(s).length, 0);
@@ -282,7 +281,7 @@ test('P6: 계좌이체·카드 1회로 기간이 늘면 그 회원의 active·te
   const st = ok(await t.call('mDj', 'card-start', { plan: 'munchkin', months: 1 }));
   t.net.payments['mk-' + st.order.id] = payment({ id: st.order.id, amount: st.order.amount });
   assert.equal(ok(await t.call('mDj', 'card-done', { id: st.order.id })).state, 'paid');
-  assert.equal(subOf(t, 'srenew000001').next_at, K('2027-02-27T10:00'));
+  assert.equal(subOf(t, 'srenew000001').next_at, K('2027-02-26T10:00'));
   noSecrets(s, keys);
 });
 
@@ -339,7 +338,7 @@ test('탈퇴·막힘·운영자(시험 9·P4): member null → POST 0·canceled�
   assert.deepEqual(await run(far.s), { ...ZERO, charged: 1 });
   assert.equal(subOrders(far.s, 'stest0000001')[0].state, 'test');
   assert.equal(entOf(far.s, 'mDj', 'munchkin'), K('2027-03-02T00:00'), '테스트라 기간 그대로');
-  assert.equal(subOf(far.s, 'stest0000001').next_at, K('2027-03-29T10:00'), '테스트 회차는 결제 전 셈(quoteEnd — 3/2 + 30일 = 4/1) 3일 전 10시(과제 3 판정 ③)');
+  assert.equal(subOf(far.s, 'stest0000001').next_at, K('2027-03-30T10:00'), '테스트 회차는 결제 전 셈(quoteEnd — 3/2 + 30일 = 4/1) 3일 전 10시(과제 3 판정 ③)');
   noSecrets(far.s, far.keys);
 });
 
@@ -355,9 +354,9 @@ test('가격(시험 10): 동의 5,000원 묶음 — 6,000원으로 올림 → 5,
     assert.equal(o.amount, want);
     assert.equal(o.state, 'paid');
     assert.equal(o.album, 'amunchi');
-    assert.equal(s.T.bj_albums[0].paid_until, K('2027-03-02T00:00'));
+    assert.equal(s.T.bj_albums[0].paid_until, K('2027-03-01T00:00'));
     assert.equal(subOf(s, 'sbundle00001').amount, 5000, '동의한 금액은 그대로');
-    assert.equal(subOf(s, 'sbundle00001').next_at, K('2027-02-27T10:00'));
+    assert.equal(subOf(s, 'sbundle00001').next_at, K('2027-02-26T10:00'));
     noSecrets(s, keys);
   }
 });
@@ -603,8 +602,8 @@ test('ready 정리(②): 빌링키 없는 ready 가 25시간 → canceled·첫 �
   assert.equal(paid.state, 'active');
   assert.equal(paid.cycle, 1);
   assert.equal(row(s, 'opaid0000001').state, 'paid');
-  assert.equal(entOf(s, 'mEtc', 'munchkin'), NOW + 30 * DAY);
-  assert.equal(paid.next_at, K('2027-02-24T10:00'));
+  assert.equal(entOf(s, 'mEtc', 'munchkin'), monthEnd(NOW));
+  assert.equal(paid.next_at, K('2027-02-25T10:00'));
   assert.equal(paid.lock_at, null);
   assert.equal(paid.key_gone, false);
   // 빌링키 있음 + 결제 없음 → P3 · 같은 차례 ④ 가 키를 지움

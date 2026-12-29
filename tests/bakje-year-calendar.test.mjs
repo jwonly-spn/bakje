@@ -13,7 +13,7 @@ const endDay = (ms) => { const d = new Date(Number(ms) - 1 + 9 * 3600000); retur
 test('plusMonths: 12개월 = 한국 시각 달력 1년 · 1개월 = 30일 · 0개월 = 그대로', () => {
   assert.equal(m.plusMonths(PAID_FROM, 12), K('2028-01-01T00:00'));
   assert.equal(endDay(m.plusMonths(PAID_FROM, 12)), '2027. 12. 31.');
-  assert.equal(m.plusMonths(PAID_FROM, 1), PAID_FROM + 30 * DAY);
+  assert.equal(m.plusMonths(PAID_FROM, 1), K('2027-02-01T00:00'));
   assert.equal(m.plusMonths(PAID_FROM, 0), PAID_FROM);
   // 한국 시각 날짜가 바뀌는 언저리(한국 0시 = 전날 15시 UTC)도 한국 날짜·시각 그대로
   assert.equal(m.plusMonths(K('2027-03-05T00:30'), 12), K('2028-03-05T00:30'));
@@ -23,7 +23,7 @@ test('plusMonths: 12개월 = 한국 시각 달력 1년 · 1개월 = 30일 · 0�
   assert.equal(m.plusMonths(K('2027-03-01T00:00'), 12) - K('2027-03-01T00:00'), 366 * DAY);
   // 24개월 = 2년 · 13개월 = 1년 + 30일(지금 고를 수는 없지만 셈은 맞게)
   assert.equal(m.plusMonths(PAID_FROM, 24), K('2029-01-01T00:00'));
-  assert.equal(m.plusMonths(PAID_FROM, 13), K('2028-01-01T00:00') + 30 * DAY);
+  assert.equal(m.plusMonths(PAID_FROM, 13), K('2028-02-01T00:00'));
 });
 
 test('1/1 전 1년치(먼치킨) 계좌이체 확인 → 2028-01-01 0시(화면 "2027. 12. 31.까지") · 봇 munchkin-pass 도 같은 날', async () => {
@@ -41,10 +41,10 @@ test('1/1 뒤 1년치는 남은 끝(또는 지금)부터 달력 1년 · 1개월�
   const y = ok(await s.call('mDj', 'order', { plan: 'munchkin', months: 12 })).order;
   assert.equal(ok(await s.call('mOp', 'ops-confirm', { id: y.id })).until.munchkin, K('2028-02-01T00:00'));
   const mo = ok(await s.call('mDj', 'order', { plan: 'munchkin', months: 1 })).order;
-  assert.equal(ok(await s.call('mOp', 'ops-confirm', { id: mo.id })).until.munchkin, K('2028-02-01T00:00') + 30 * DAY);
+  assert.equal(ok(await s.call('mOp', 'ops-confirm', { id: mo.id })).until.munchkin, K('2028-03-01T00:00'));
   const t = setup({ now: AFTER_JAN });
   const y2 = ok(await t.call('mDj', 'order', { plan: 'munchkin', months: 12 })).order;
-  assert.equal(ok(await t.call('mOp', 'ops-confirm', { id: y2.id })).until.munchkin, K('2028-01-10T12:00'));
+  assert.equal(ok(await t.call('mOp', 'ops-confirm', { id: y2.id })).until.munchkin, K('2028-01-10T00:00'));
 });
 
 test('quoteEnd 12개월도 grantOrder 와 같은 셈(달력 1년)', () => {

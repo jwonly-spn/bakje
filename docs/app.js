@@ -1697,12 +1697,12 @@ const SUB_PLANS = ['munchkin', 'album', 'bundle'];   // 정기결제(코드 이�
 //  코드·서버 이름(sub·renew·자동 갱신)은 그대로 둔다.
 // 동의 글 판(전체 검토 고침 8): 이 화면이 보여 주는 동의 글(subConsent) 판 — 서버 bakje-billing SUB_AGREE_VER 와 같은 글자. 동의 글을 고치면 같이 올린다
 //  (서버 판과 다르면 sub-start 가 409 — 이 화면이 본 글을 기록하게, info 값을 되돌려 보내지 않음)
-const SUB_AGREE_VER = 'sub-2';   // sub-2(2026-12-11 KG 2단계): 결제하며 시작하면 "첫 달 ○원이 지금 바로 결제돼요"·이용 기간을 밝힌 글
+const SUB_AGREE_VER = 'sub-3';   // sub-3(12/30): 한 달을 달력대로 · sub-2(2026-12-11 KG 2단계): 결제하며 시작하면 "첫 달 ○원이 지금 바로 결제돼요"·이용 기간을 밝힌 글
 // 결제 방법 세 갈래(2026-12-11 KG 카드 심사 — 먼치킨.com album.js WAYS 와 같은 글): 이용권 창 "이용권 신청" 칸
 const WAYS = [['once', '1개월 이용권', '1회 결제'], ['sub', '1개월 정기결제', '매월 자동결제'], ['year', '1년 이용권', '1회 결제']];
 const WAY_NOTE = {
-  once: '1개월 이용권은 한 번만 결제하는 1회 결제예요. 30일 뒤 끝나고, 자동으로 다시 결제되지 않아요.',
-  sub: '1개월 정기결제는 카드로 매월 자동결제돼요. 정기결제를 시작할 때 첫 달 값이 바로 결제되고, 그 뒤로는 이용 기간이 끝나기 3일 전에 다음 한 달 값이 결제돼요. 1월 1일 전에 시작하면 이용 기간은 1월 1일부터 30일이에요. 내 정보 › 이용권 › [정기결제 끄기]로 언제든 끌 수 있어요.',
+  once: '1개월 이용권은 한 번만 결제하는 1회 결제예요. 1월 10일에 결제하면 2월 9일까지 쓰고, 자동으로 다시 결제되지 않아요.',
+  sub: '1개월 정기결제는 카드로 매월 자동결제돼요. 정기결제를 시작할 때 첫 달 값이 바로 결제되고, 그 뒤로는 이용 기간이 끝나기 3일 전에 다음 한 달 값이 결제돼요. 1월 1일 전에 시작하면 이용 기간은 1월 1일부터 1월 31일까지예요. 내 정보 › 이용권 › [정기결제 끄기]로 언제든 끌 수 있어요.',
   year: '1년 이용권은 한 번만 결제하는 1회 결제예요. 1년(12개월) 동안 쓰고, 자동으로 연장되거나 다시 결제되지 않아요.'
 };
 const DAY = 86400000;
@@ -1890,25 +1890,25 @@ function subConsent(q) {
   if (q.start === 'pay') return h('ul', { class: 'sub-consent' },
     h('li', null, '카드를 등록하면 첫 달 ', h('b', { text: wonText(q.amount) }), '이 지금 바로 결제돼요.'),
     h('li', null, '이용 기간: ', h('b', { text: subPeriodText(q, BILL.info?.ents) })),
-    h('li', null, '그 뒤로는 이용 기간이 끝나기 3일 전에 이 카드로 ', h('b', { text: wonText(q.amount) }), '을 1개월(30일)마다 자동 결제해요.'),
+    h('li', null, '그 뒤로는 이용 기간이 끝나기 3일 전에 이 카드로 ', h('b', { text: wonText(q.amount) }), '을 1개월마다 자동 결제해요.'),
     next, ...tail);
   // key 인데 이용 기간이 3일 안으로 남았으면 서버가 다음 결제를 "지금"으로 잡아 예약 작업(10분마다)이 곧 결제한다(재검토 중간 1)
   const payNow = q.nextAt - serverNow() < 3600000;
   return h('ul', { class: 'sub-consent' },
     payNow ? h('li', null, '카드를 등록하면 곧바로(10분 안에) ', h('b', { text: wonText(q.amount) }), '이 결제돼요.') : h('li', { text: '지금은 결제하지 않아요.' }),
-    h('li', null, '정기결제를 시작하면 이용 기간이 끝나기 3일 전에 이 카드로 ', h('b', { text: wonText(q.amount) }), '을 1개월(30일)마다 저절로 결제해요.'),
+    h('li', null, '정기결제를 시작하면 이용 기간이 끝나기 3일 전에 이 카드로 ', h('b', { text: wonText(q.amount) }), '을 1개월마다 저절로 결제해요.'),
     next, ...tail);
 }
-// 첫 달 이용 기간(동의 글 sub-2): 서버 sub-quote 의 end(첫 달을 결제한 뒤 가장 먼저 끝나는 때)에서 30일 앞이 시작 — 서버 셈
-//  (제품마다 max(지금, 지금 끝, 1/1) + 30일)과 같다. 묶음(PRO)처럼 제품마다 지금 끝나는 날이 달라 시작을 확실히 모르면 끝날만("~ ○월 ○일까지").
+// 첫 달 이용 기간(동의 글 sub-2): 서버 sub-quote 의 end(첫 달을 결제한 뒤 가장 먼저 끝나는 때) · from 이 그 첫날 — 서버 셈
+//  (제품마다 지금·지금 끝·1/1 중 늦은 날부터 달력으로 한 달)과 같다. 묶음(PRO)처럼 제품마다 지금 끝나는 날이 달라 시작을 확실히 모르면 끝날만("~ ○월 ○일까지").
 const SUB_PRODUCTS = { munchkin: ['munchkin'], album: ['album'], bundle: ['munchkin', 'album'] };
 const kstDayNo = (ms) => Math.floor((Number(ms) + 9 * 3600000) / DAY);
 function subPeriodText(q, ents) {
-  const last = Number(q.end) - 1, start = Number(q.end) - 30 * DAY;
+  const last = Number(q.end) - 1, start = Number(q.from);
   const sure = (SUB_PRODUCTS[q.plan] || []).every((p) => kstDayNo(Math.max(start, Number(ents?.[p]) || 0)) === kstDayNo(start));
-  if (!sure) return `~ ${monthDay(last, true)}까지`;
+  if (!q.from || !sure) return `~ ${monthDay(last, true)}까지`;
   const sameYear = new Date(start + 9 * 3600000).getUTCFullYear() === new Date(last + 9 * 3600000).getUTCFullYear();
-  return `${monthDay(start, true)} ~ ${monthDay(last, !sameYear)} (30일)`;
+  return `${monthDay(start, true)} ~ ${monthDay(last, !sameYear)}`;
 }
 // sub-quote(값 보기 — 아무것도 바꾸지 않음)를 한 번 묻고 답을 SUB.q 에 둔다 → 그린 칸(SUB.draw)을 다시 그림
 const subQuoting = new Set();
@@ -1916,7 +1916,7 @@ function loadQuote(k, body) {
   if (subQuoting.has(k)) return;
   subQuoting.add(k); SUB.q[k] = null;
   billCall('sub-quote', body)
-    .then((r) => { SUB.q[k] = { amount: r.amount, nextAt: r.nextAt, end: r.end, soon: r.soon === true, start: body.start, plan: body.plan }; })
+    .then((r) => { SUB.q[k] = { amount: r.amount, nextAt: r.nextAt, end: r.end, from: r.from, soon: r.soon === true, start: body.start, plan: body.plan }; })
     .catch((e) => { SUB.q[k] = { error: e.message }; })
     .finally(() => { subQuoting.delete(k); SUB.draw?.(); });
 }
@@ -2268,7 +2268,7 @@ async function paintPlan(box, pick = { plan: 'munchkin', months: 1, sub: false }
       h('p', { class: 'plan-amount' }, wonText(amount), subWay ? h('span', { class: 'plan-amount-how', text: ' · 매월 자동결제 (첫 달은 오늘 결제)' }) : null),
       pick.months === 12 && full > amount ? h('p', { class: 'small ok', text: `한 달씩보다 ${wonText(full - amount)} 아껴요 (한 달 ${wonText(Math.round(amount / 12))}꼴)` }) : null,
       !album ? h('p', { class: 'field-hint', text: '추억앨범 이용권은 앨범을 연결한 DJ 계정만 신청할 수 있어요.' }) : null,
-      h('p', { class: 'small muted', lines: '쓰고 있는 기간이 남아 있으면 그 끝에 이어서 늘어나요. 한 달 = 30일.' }),
+      h('p', { class: 'small muted', lines: '쓰고 있는 기간이 남아 있으면 그 끝에 이어서 늘어나요. 한 달은 달력대로 세요. 1월 10일부터면 2월 9일까지예요.' }),
       ...(subWay ? subPayArea('pick', body, { info, disabled: !usable(pick.plan), amount, pick })
         : payArea('pick', body, { info, again, disabled: !usable(pick.plan) }))));
   }

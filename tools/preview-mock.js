@@ -44,6 +44,7 @@
   const retryAtOf = (t) => kstDay(t) + DAY + 10 * 3600000;
   const rid = () => Math.random().toString(36).slice(2, 13).padEnd(11, 'z');
   const PAID_FROM = Date.parse('2027-01-01T00:00:00+09:00');
+  const calMonth = (ms, n) => { const d = new Date(ms + 9 * 3600000); d.setUTCMonth(d.getUTCMonth() + n); return d.getTime() - 9 * 3600000; };   // 한 달 = 달력(12/30)
   const SUB_ENTS = { 'sub-soon': now + 6 * DAY, 'sub-failing': now + 2 * DAY, 'sub-stopped': now + DAY };
   const firstSub = () => {
     if (!subKind || kind === 'sub') return [];
@@ -72,7 +73,7 @@
   const notFound = () => new Response('not found', { status: 404 });
   // 서버 info.card(변경-1123): {show, canPay, mode, storeId, channelKey} · card.sub(v7): {show, canPay, channelKey, agreeVer}
   const card = { show: true, canPay: tester, mode: 'test', storeId: 'store-mock', channelKey: 'channel-key-mock' };
-  const subCard = subKind ? { show: true, canPay: true, channelKey: 'channel-key-bill-mock', agreeVer: 'sub-2', months: [1] } : { show: false, canPay: false, channelKey: '', agreeVer: 'sub-2', months: [1] };
+  const subCard = subKind ? { show: true, canPay: true, channelKey: 'channel-key-bill-mock', agreeVer: 'sub-3', months: [1] } : { show: false, canPay: false, channelKey: '', agreeVer: 'sub-3', months: [1] };
   const SUB_ON = '정기결제가 이미 켜져 있어요. 내 정보 › 이용권에서 바꿀 수 있어요.';
   const SUB_CHECKING = '앞에서 시작한 정기결제의 결제를 확인하고 있어요. 잠시 뒤 다시 해 주세요.';
   const SUB_NO_PERIOD = '지금 쓰는 이용권이 없어요. 결제하면서 켜 주세요.';
@@ -107,8 +108,8 @@
     const amount = months === 12 ? YEAR[b.plan] : PRICE[b.plan] * months, t = Date.now();
     const withAlbum = products.includes('album');
     if (b.start === 'pay') {
-      const end = Math.min(...products.map((p) => Math.max(t, ents[p] || 0, PAID_FROM) + months * 30 * DAY)), nextAt = nextAtOf(end);
-      return { plan: b.plan, months, amount, start: 'pay', end, nextAt, soon: nextAt <= t, none: false, album: withAlbum ? st.owns[0] || null : null };
+      const from = Math.min(...products.map((p) => Math.max(t, ents[p] || 0, PAID_FROM))), end = calMonth(from, months), nextAt = nextAtOf(end);
+      return { plan: b.plan, months, amount, start: 'pay', from, end, nextAt, soon: nextAt <= t, none: false, album: withAlbum ? st.owns[0] || null : null };
     }
     const end = Math.min(...products.map((p) => ents[p] || 0)), nextAt = Math.max(t, nextAtOf(end));
     return { plan: b.plan, months, amount, start: 'key', end, nextAt, soon: nextAt <= t, none: end <= t || (withAlbum && !st.owns.length), album: withAlbum ? st.owns[0] || null : null };
@@ -258,7 +259,7 @@
           if (!subCard.canPay) return reply({ ok: false, error: CARD_CLOSED }, 403);
           if (b.agree !== true) return reply({ ok: false, error: '정기결제 안내를 읽고 동의해 주세요.' }, 400);
           if (typeof b.agreeVer !== 'string' || !b.agreeVer) return reply({ ok: false, error: '화면을 새로 고친 뒤 다시 해 주세요.' }, 409);
-          if (b.agreeVer !== 'sub-2') return reply({ ok: false, error: '안내 글이 바뀌었어요. 다시 읽고 켜 주세요.' }, 409);
+          if (b.agreeVer !== 'sub-3') return reply({ ok: false, error: '안내 글이 바뀌었어요. 다시 읽고 켜 주세요.' }, 409);
           const r = subPick(b);
           if (r.error) return reply({ ok: false, error: r.error }, 400);
           if (st.subs.some((x) => x.state === 'active' || x.state === 'failing')) return reply({ ok: false, error: SUB_ON }, 409);

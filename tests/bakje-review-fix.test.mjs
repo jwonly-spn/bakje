@@ -9,14 +9,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   loadBilling, fakeDb, setupBilling as setup, billingKey, payment, ok, row, entOf, sha, assertNoSecrets, SOURCE,
-  SUB_LIVE, SUB_CARD, LIVE, SUB_DATA_KEY, PAYER, DAY, BILL_LIVE_CHANNEL, BILL_TEST_CHANNEL, RENEW_KEY, WEBHOOK_SECRET, SECRET, AFTER_DEC, PAID_FROM
-} from './helpers/billing-fakes.mjs';
+  SUB_LIVE, SUB_CARD, LIVE, SUB_DATA_KEY, PAYER, DAY, BILL_LIVE_CHANNEL, BILL_TEST_CHANNEL, RENEW_KEY, WEBHOOK_SECRET, SECRET, AFTER_DEC, PAID_FROM, monthEnd, monthAfter } from './helpers/billing-fakes.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const K = (s) => Date.parse(s + ':00+09:00');   // 'YYYY-MM-DDTHH:mm' 한국 시각
 const END = K('2027-01-31T00:00');
 const MUNCHKIN_END = (member = 'mDj') => [{ member, product: 'munchkin', until: END }];
-const AGREE = { agree: true, agreeVer: 'sub-2' };
+const AGREE = { agree: true, agreeVer: 'sub-3' };
 const MODE_ON = '결제 설정이 바뀌는 중이에요. 잠시 뒤 다시 켜 주세요.';
 const MODE_SWAP = '결제 설정이 바뀌는 중이에요. 잠시 뒤 카드를 다시 바꿔 주세요.';
 const KEY_BAD = '카드 등록을 확인하지 못했어요. 다시 등록해 주세요.';
@@ -107,7 +106,7 @@ test('고침 1 ②(보안 I-1 재현 2): 진짜 구독 + 카드 바꾸기로 TES
   assert.equal(rr.charged, 1);
   const sub = subOf(s, 'smix00000002');
   assert.equal(sub.cycle, 2);
-  assert.equal(entOf(s, 'mDj', 'munchkin'), END + 30 * DAY, '이용 기간이 늘어남(1/31 에 끊기지 않음)');
+  assert.equal(entOf(s, 'mDj', 'munchkin'), monthAfter(END), '이용 기간이 늘어남(1/31 에 끊기지 않음)');
   noSecrets(s, [k, nk]);
 });
 
@@ -354,7 +353,7 @@ test('고침 5: paid 인데 기간 늘리기가 끊긴 카드 신청(granted 없
   const later = AFTER_DEC + 16 * 60000;
   s.setNow(later);
   assert.deepEqual(ok(await s.renew()), ZERO);
-  assert.equal(entOf(s, 'mDj', 'munchkin'), PAID_FROM + 30 * DAY);
+  assert.equal(entOf(s, 'mDj', 'munchkin'), monthEnd(PAID_FROM));
   assert.equal(row(s, o.id).granted, later);
   const al = s.net.hooks.filter((h) => h.startsWith(REGRANT));
   assert.equal(al.length, 1);
@@ -362,7 +361,7 @@ test('고침 5: paid 인데 기간 늘리기가 끊긴 카드 신청(granted 없
   // 다음 차례엔 없음 · 계좌이체·test 그대로
   s.setNow(later + 10 * 60000);
   ok(await s.renew());
-  assert.equal(entOf(s, 'mDj', 'munchkin'), PAID_FROM + 30 * DAY, '두 번 늘지 않음');
+  assert.equal(entOf(s, 'mDj', 'munchkin'), monthEnd(PAID_FROM), '두 번 늘지 않음');
   assert.equal(s.net.hooks.filter((h) => h.startsWith(REGRANT)).length, 1);
   assert.equal(entOf(s, 'mEtc', 'munchkin'), undefined);
   assert.equal(entOf(s, 'mKg', 'munchkin'), undefined);
@@ -389,7 +388,7 @@ test('고침 5: 자동 갱신 회차 신청도 같음 — 다시 늘리기가 �
   assert.equal(fails().length, 1, '또 실패해도 그날은 알림 다시 없음');
   s.setNow(now + 20 * 60000);
   assert.deepEqual(ok(await s.renew()), ZERO);
-  assert.equal(entOf(s, 'mDj', 'munchkin'), END + 30 * DAY);
+  assert.equal(entOf(s, 'mDj', 'munchkin'), monthAfter(END));
   assert.equal(row(s, 'oregrant0001').granted, now + 20 * 60000);
   const al = s.net.hooks.filter((h) => h.startsWith(REGRANT));
   assert.equal(al.length, 1);
@@ -453,7 +452,7 @@ test('고침 7: 카드 등록 전(빌링키 없음) ready 구독을 끄면 그 �
 test('고침 8: 동의 글 판 — 추억앨범 화면(app.js)은 SUB_AGREE_VER 상수(서버 판과 같은 글자)를 보내고 info 의 agreeVer 를 되돌려 보내지 않음', () => {
   const app = fs.readFileSync(path.join(ROOT, 'docs', 'app.js'), 'utf8');
   const server = /const SUB_AGREE_VER = '([^']+)'/.exec(SOURCE)?.[1];
-  assert.equal(server, 'sub-2');
+  assert.equal(server, 'sub-3');
   assert.ok(app.includes(`const SUB_AGREE_VER = '${server}'`), '화면 상수 = 서버 판');
   assert.ok(!/agreeVer: [^,}]*info[^,}]*agreeVer/.test(app), 'info 값을 그대로 보내지 않음');
   assert.equal((app.match(/agreeVer: SUB_AGREE_VER/g) || []).length, 2, '결제하고 켜기 · 자동 갱신만 켜기');

@@ -9,8 +9,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {
   loadBilling, fakeDb, setupBilling as setup, webhookRequest, billingKey, payment, ok, row, entOf, sha, assertNoSecrets,
-  LIVE, SUB_LIVE, PAYER, MEMBERS, DAY, AFTER_DEC, PAID_FROM, SUB_DATA_KEY, WEBHOOK_SECRET, RENEW_KEY, SECRET, STORE, BILL_LIVE_CHANNEL, URL_FN
-} from './helpers/billing-fakes.mjs';
+  LIVE, SUB_LIVE, PAYER, MEMBERS, DAY, AFTER_DEC, PAID_FROM, SUB_DATA_KEY, WEBHOOK_SECRET, RENEW_KEY, SECRET, STORE, BILL_LIVE_CHANNEL, URL_FN, monthEnd } from './helpers/billing-fakes.mjs';
 
 const K = (s) => Date.parse(s + ':00+09:00');   // 'YYYY-MM-DDTHH:mm' 한국 시각
 const NOW = K('2027-01-28T10:00');               // 1/1 전에 켠 1개월 자동 갱신의 다음 결제(설계안 4장)
@@ -106,13 +105,13 @@ test('서명 맞음: 결제가 끝난 카드 1회 신청(결제창을 닫아 버
   assert.equal(saved.state, 'paid');
   assert.equal(saved.pay_channel, 'LIVE');
   assert.equal(saved.done, AFTER_DEC);
-  assert.equal(entOf(s, 'mDj', 'munchkin'), PAID_FROM + 30 * DAY);
+  assert.equal(entOf(s, 'mDj', 'munchkin'), monthEnd(PAID_FROM));
   assert.deepEqual(s.net.calls.map((c) => `${c.method} ${c.url}`), [`GET https://api.portone.io/payments/${pid}`]);
   assert.equal(s.net.calls[0].auth, 'PortOne ' + SECRET);
   assert.equal(said(s, '💳 카드 결제 3,000원').length, 1);
   const done = ok(await s.call('mDj', 'card-done', { id: o.id }));
   assert.equal(done.state, 'paid');
-  assert.equal(entOf(s, 'mDj', 'munchkin'), PAID_FROM + 30 * DAY, '두 번 늘지 않음');
+  assert.equal(entOf(s, 'mDj', 'munchkin'), monthEnd(PAID_FROM), '두 번 늘지 않음');
   assert.equal(said(s, '💳').length, 1);
   // 길: 끝의 / 는 같은 길 · GET 은 없는 길(404) · OPTIONS 는 204
   const t = await cardOrder();
@@ -246,7 +245,7 @@ test('처리하다 포트원·DB 를 못 부르면 503 {ok:false}(포트원이 �
   s.net.setDown(false);
   assert.deepEqual(ok(await s.hook(PAID, { paymentId: pid }, { id: 'msg_down_0001' })), { ok: true });
   assert.equal(row(s, o.id).state, 'paid');
-  assert.equal(entOf(s, 'mDj', 'munchkin'), PAID_FROM + 30 * DAY);
+  assert.equal(entOf(s, 'mDj', 'munchkin'), monthEnd(PAID_FROM));
   assert.equal(said(s, '💳').length, 1);
   // DB 고장(신청 표 읽기 오류) → 503
   const from = s.db.from;
@@ -291,7 +290,7 @@ test('재시도 다섯 번: 같은 webhook-id 의 Paid 다섯 번(차례로 · �
     else for (let i = 0; i < 5; i++) rs.push(await once());
     for (const r of rs) { assert.equal(r.status, 200, String(together)); assert.deepEqual(r.body, { ok: true }); }
     assert.equal(row(s, o.id).state, 'paid');
-    assert.equal(entOf(s, 'mDj', 'munchkin'), PAID_FROM + 30 * DAY, String(together));
+    assert.equal(entOf(s, 'mDj', 'munchkin'), monthEnd(PAID_FROM), String(together));
     assert.equal(s.T.bj_entitlements.length, 1);
     assert.equal(said(s, '💳').length, 1, String(together));
     assert.equal(s.net.hooks.length, 1);
@@ -305,7 +304,7 @@ test('본문 값 안 믿음: 본문의 금액 1·다른 storeId·상태 글은 �
   ok(await s.hook(PAID, { paymentId: pid, storeId: 'store-someone-else', amount: 1, totalAmount: 1, status: 'CANCELLED', currency: 'USD', billingKey: 'billing-key-test-x' }));
   assert.equal(row(s, o.id).state, 'paid');
   assert.equal(row(s, o.id).amount, 3000);
-  assert.equal(entOf(s, 'mDj', 'munchkin'), PAID_FROM + 30 * DAY);
+  assert.equal(entOf(s, 'mDj', 'munchkin'), monthEnd(PAID_FROM));
   assert.equal(said(s, '💳 카드 결제 3,000원').length, 1);
   // 조회 답의 금액이 1원 → 이용권 없음 · 신청은 기다림 그대로 · 운영자 알림
   const m = await cardOrder();
@@ -374,7 +373,7 @@ test('취소: paid 신청에 Transaction.Cancelled 다섯 번(같은 webhook-id)
   s.net.payments[pid] = payment(o);
   ok(await s.hook(PAID, { paymentId: pid }));
   const until = entOf(s, 'mDj', 'munchkin');
-  assert.equal(until, PAID_FROM + 30 * DAY);
+  assert.equal(until, monthEnd(PAID_FROM));
   // 포트원 답이 아직 PAID(본문만 취소라 함) → 알림 없음 · 한 번만 세기도 안 씀(다음 진짜 취소 때 알리게)
   ok(await s.hook('Transaction.Cancelled', { paymentId: pid, cancellationId: 'cancel-test-1' }, { id: 'msg_cancel_0001' }));
   assert.equal(said(s, '↩️').length, 0);
@@ -522,9 +521,9 @@ test('예약 결제와 겹침: renew-run 이 잠근 채 포트원 답을 기다�
     const sub = subOf(s, 'srenew000001');
     assert.equal(sub.cycle, 2, what);
     assert.equal(sub.state, 'active', what);
-    assert.equal(sub.next_at, K('2027-02-27T10:00'), what + ' 다음 결제 2/27 10:00(3/29 아님)');
+    assert.equal(sub.next_at, K('2027-02-26T10:00'), what + ' 다음 결제 2/26 10:00(3/26 아님)');
     assert.equal(sub.lock_at, null, what + ' 잠금 풂');
-    assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-02T00:00'), what + ' 기간은 한 번만');
+    assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-01T00:00'), what + ' 기간은 한 번만');
     assert.equal(said(s, '🔁 자동 결제 3,000원').length, 1, what);
     assert.equal(s.net.hooks.length, 1, what + ' 환불 알림 없음');
   };
@@ -617,11 +616,11 @@ test('고침 라운드 1 — 정방향 겹침: 예약 결제가 신청을 paid �
     const h = await hookOf();
     const sub = subOf(s, 'srenew000001');
     assert.equal(sub.cycle, 2, String(grantMs));
-    assert.equal(sub.next_at, K('2027-02-27T10:00'), `${grantMs}ms: 다음 결제 2/27 10:00`);
+    assert.equal(sub.next_at, K('2027-02-26T10:00'), `${grantMs}ms: 다음 결제 2/26 10:00`);
     assert.equal(h.status, 503, String(grantMs));
     assert.deepEqual(h.body, { ok: false });
     assert.equal(sub.lock_at, null);
-    assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-02T00:00'));
+    assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-01T00:00'));
     const o = subOrders(s, 'srenew000001')[0];
     const done = snap(s);
     assert.deepEqual(ok(await s.hook(PAID, { paymentId: o.pay_id }, { id: 'msg_race_0001' })), { ok: true });
@@ -648,10 +647,10 @@ test('고침 라운드 1 — 역방향 겹침: 답이 끊겨 pending 인 회차�
   const sub = subOf(s, 'srenew000001');
   assert.equal(row(s, o.id).state, 'paid');
   assert.equal(sub.cycle, 2);
-  assert.equal(sub.next_at, K('2027-02-27T10:00'), '다음 결제 2/27 10:00');
+  assert.equal(sub.next_at, K('2027-02-26T10:00'), '다음 결제 2/26 10:00');
   assert.deepEqual(ran, ZERO, '웹훅이 잠근 구독은 예약 작업이 건드리지 않음');
   assert.equal(sub.lock_at, null, '웹훅이 잠금을 풂');
-  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-02T00:00'));
+  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-01T00:00'));
   assert.equal(posts(s).length, 1);
   assert.equal(said(s, '🔁 자동 결제 3,000원').length, 1);
   noSecrets(s, keys);
@@ -671,9 +670,9 @@ test('고침 라운드 1 — 잠긴 구독(예약 결제·카드 등록·끄기 
     const sub = subOf(s, 'srenew000001');
     assert.equal(subOrders(s, 'srenew000001')[0].state, 'paid', what);
     assert.equal(sub.cycle, 2, what);
-    assert.equal(sub.next_at, K('2027-02-27T10:00'), what);
+    assert.equal(sub.next_at, K('2027-02-26T10:00'), what);
     assert.equal(sub.lock_at, null, what);
-    assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-02T00:00'), what);
+    assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-01T00:00'), what);
     assert.equal(said(s, '🔁 자동 결제 3,000원').length, 1, what);
     assert.equal(posts(s).length, 1, what);
   };
@@ -793,7 +792,7 @@ test('늦은 결제 (가): 첫 결제 P3(하루 넘게 결제 없음 → cancele
 test('늦은 결제 (나): ready 구독의 첫 결제 답·조회가 끊겨 pending 인 채 DJ 가 끔 → Transaction.Paid → 신청 paid · 기간 늘어남 · 구독은 canceled 그대로(회차만 1 — M2) · 결제 0번 더', async () => {
   const ON = K('2026-11-30T12:00');
   const s = setup({ now: ON, card: SUB_LIVE });
-  const r = ok(await s.call('mDj', 'sub-start', { agree: true, agreeVer: 'sub-2', start: 'pay', plan: 'munchkin', months: 1 }));
+  const r = ok(await s.call('mDj', 'sub-start', { agree: true, agreeVer: 'sub-3', start: 'pay', plan: 'munchkin', months: 1 }));
   const k = billingKey({ issueId: r.issue.issueId, customer: { id: 'mDj', name: PAYER.name, phoneNumber: PAYER.phone, email: PAYER.email } });
   s.net.keys[k.billingKey] = k;
   s.net.chargeWith(() => { s.net.setDown(true); return 'LOST_PAID'; });
@@ -812,7 +811,7 @@ test('늦은 결제 (나): ready 구독의 첫 결제 답·조회가 끊겨 pend
   const o = row(s, r.order.id);
   assert.equal(o.state, 'paid');
   assert.equal(o.pay_channel, 'LIVE');
-  assert.equal(entOf(s, 'mDj', 'munchkin'), PAID_FROM + 30 * DAY, 'DJ 가 낸 만큼 기간');
+  assert.equal(entOf(s, 'mDj', 'munchkin'), monthEnd(PAID_FROM), 'DJ 가 낸 만큼 기간');
   const sub = subOf(s, r.sub.id);
   assert.equal(sub.state, 'canceled', '끈 구독은 다시 켜지지 않음');
   assert.equal(sub.cycle, 1, '회차만 맞춤');
@@ -843,8 +842,8 @@ test('늦은 결제 (다): 예약 결제(active) 답·조회가 끊겨 pending �
   assert.equal(sub.cycle, 2);
   assert.equal(sub.state, 'active');
   assert.equal(sub.tries, 0);
-  assert.equal(sub.next_at, K('2027-02-27T10:00'));
-  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-02T00:00'));
+  assert.equal(sub.next_at, K('2027-02-26T10:00'));
+  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-01T00:00'));
   assert.equal(said(s, '🔁 자동 결제 3,000원').length, 1);
   s.setNow(NOW + 10 * 60000);
   assert.deepEqual(await run(s), ZERO);
@@ -854,7 +853,7 @@ test('늦은 결제 (다): 예약 결제(active) 답·조회가 끊겨 pending �
   ok(await s.hook('Transaction.Cancelled', { paymentId: o.pay_id }));
   assert.deepEqual(said(s, '↩️'), [`${CANCEL_HEAD}\n신청 밤톨 · 먼치킨 PLUS (봇) 1개월 · 2회차\n금액 3,000원 · 취소 3,000원`]);
   assert.equal(subOf(s, 'srenew000001').cycle, 2);
-  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-02T00:00'));
+  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-01T00:00'));
   noSecrets(s, keys);
 });
 
@@ -875,8 +874,8 @@ test('ready 의 첫 결제가 하루 안 404(포트원이 늦게 기록)면 예�
   const sub = subOf(s, 'sready000001');
   assert.equal(sub.state, 'active');
   assert.equal(sub.cycle, 1);
-  assert.equal(sub.next_at, K('2027-02-24T10:00'));
-  assert.equal(entOf(s, 'mDj', 'munchkin'), NOW + 30 * DAY);
+  assert.equal(sub.next_at, K('2027-02-25T10:00'));
+  assert.equal(entOf(s, 'mDj', 'munchkin'), monthEnd(NOW));
   assert.equal(said(s, '🔁 자동 결제 3,000원').length, 1);
   assert.equal(s.net.hooks.length, 1);
   s.setNow(NOW + 10 * 60000);

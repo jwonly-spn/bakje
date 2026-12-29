@@ -2,7 +2,7 @@
 //  선물로 남은 날만 뺀다 · 산 이용권과 다른 선물의 날은 그대로 · 두 번 눌러도 한 번 · 끝난 선물과 날짜가 안 맞는 것은 멈춤. 이름은 모두 지어낸 것이에요.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { setupBilling as setup, ok, DAY, BEFORE_DEC, AFTER_JAN, PAID_FROM } from './helpers/billing-fakes.mjs';
+import { setupBilling as setup, ok, DAY, BEFORE_DEC, AFTER_JAN, PAID_FROM, monthEnd, monthAfter } from './helpers/billing-fakes.mjs';
 
 let seq = 0;
 const key = () => 'c' + String(++seq).padStart(10, '0');
@@ -17,14 +17,14 @@ const cancel = (s, o, who = 'mOp', m = 'mDj') => s.call(who, 'ops-gift-cancel', 
 const list = async (s) => ok(await s.call('mOp', 'ops-gift-list', { member: 'mDj' }));
 const ent = (s, p = 'munchkin', m = 'mDj') => s.T.bj_entitlements.find((e) => e.member === m && e.product === p)?.until ?? null;
 const row = (s, o) => s.T.bj_orders.find((x) => x.id === o.id);
-const D = (n) => PAID_FROM + n * DAY;
+const M = (n) => monthEnd(PAID_FROM, n);   // 1월 1일부터 n 개월 뒤 0시
 
 test('선물 취소: 운영자만 · 시작 전 PRO 선물은 통째로 없어짐 · 회원 신청 줄은 취소로 남음 · 다시 눌러도 그대로', async () => {
   const s = setup({ now: BEFORE_DEC });
   const g = await give(s, { tier: 'pro' });
-  assert.deepEqual([ent(s), ent(s, 'album')], [D(30), D(30)]);
+  assert.deepEqual([ent(s), ent(s, 'album')], [M(1), M(1)]);
   for (const who of ['mDj', 'mEtc']) for (const a of ['ops-gift-cancel', 'ops-gift-list']) assert.equal((await s.call(who, a, { member: 'mDj', id: g.id })).status, 403);
-  assert.deepEqual([ent(s), row(s, g).state], [D(30), 'paid']);
+  assert.deepEqual([ent(s), row(s, g).state], [M(1), 'paid']);
   const l = await list(s);
   assert.deepEqual([l.gifts.length, l.gifts[0].after], [1, { munchkin: null, album: null }]);
   assert.equal(ok(await s.call('mOp', 'ops-members')).members.find((m) => m.id === 'mDj').gifts, 1);
@@ -45,34 +45,34 @@ test('선물 취소: 동시에 두 번 눌러도 한 번만 빠짐(다른 선물
   const s = setup({ now: BEFORE_DEC });
   await give(s, { months: 2 });
   const g = await give(s);
-  assert.equal(ent(s), D(90));
+  assert.equal(ent(s), M(3));
   const rs = await Promise.all([cancel(s, g), cancel(s, g), cancel(s, g)]);
   assert.ok(rs.every((r) => r.status === 200), JSON.stringify(rs.map((r) => r.body)));
-  assert.equal(ent(s), D(60));
+  assert.equal(ent(s), M(2));
   assert.equal(row(s, g).state, 'canceled');
 });
 
-test('선물 취소: 쓰는 중이면 쓴 날은 두고 남은 날만 · 뒤에 산 30일은 30일 그대로', async () => {
+test('선물 취소: 쓰는 중이면 쓴 날은 두고 남은 날만 · 뒤에 산 한 달은 한 달 그대로', async () => {
   const s = setup({ now: AFTER_JAN });
   const g = await give(s);
-  assert.equal(ent(s), AFTER_JAN + 30 * DAY);
+  assert.equal(ent(s), monthEnd(AFTER_JAN));
   s.setNow(AFTER_JAN + 1000);
   await buy(s);
-  assert.equal(ent(s), AFTER_JAN + 60 * DAY);
+  assert.equal(ent(s), monthEnd(AFTER_JAN, 2));
   s.setNow(AFTER_JAN + 10 * DAY);
   ok(await cancel(s, g));
-  assert.equal(ent(s), AFTER_JAN + 40 * DAY, '오늘부터 산 30일');
+  assert.equal(ent(s), monthAfter(AFTER_JAN + 10 * DAY), '내일부터 산 한 달');
 });
 
 test('선물 취소: 산 이용권 위에 붙은 선물 · 추억앨범 결제 끝나는 날도 같이 돌아감 · 산 기간은 그대로', async () => {
   const s = setup({ now: BEFORE_DEC });
   await buy(s, 'bundle', 1, { newAlbum: { label: '밤톨이', name: '밤톨 앨범' } });
   const a = s.T.bj_albums[0];
-  assert.deepEqual([ent(s), ent(s, 'album'), a.paid_until], [D(30), D(30), D(30)]);
+  assert.deepEqual([ent(s), ent(s, 'album'), a.paid_until], [M(1), M(1), M(1)]);
   const g = await give(s, { tier: 'pro', months: 12 });
-  assert.ok(a.paid_until > D(390) && ent(s) === a.paid_until);
+  assert.ok(a.paid_until > M(12) && ent(s) === a.paid_until);
   ok(await cancel(s, g));
-  assert.deepEqual([ent(s), ent(s, 'album'), s.T.bj_albums[0].paid_until], [D(30), D(30), D(30)]);
+  assert.deepEqual([ent(s), ent(s, 'album'), s.T.bj_albums[0].paid_until], [M(1), M(1), M(1)]);
 });
 
 test('선물 취소: 이미 다 쓴 선물은 못 함(뒤에 산 이용권 그대로) · 7일 선물 · 없는 번호 · 남의 번호 · 산 신청 번호', async () => {
@@ -117,7 +117,7 @@ test('선물 취소: 저장된 날이 받은 기록과 다르면 아무것도 �
   const h = await give(u);
   u.T.bj_subs.push(subRow());
   const no = await cancel(u, h);
-  assert.deepEqual([no.status, ent(u), row(u, h).state], [409, D(30), 'paid']);
+  assert.deepEqual([no.status, ent(u), row(u, h).state], [409, M(1), 'paid']);
   assert.match(no.body.error, /자동 갱신/);
 });
 
@@ -135,31 +135,37 @@ test('선물 취소: 빼다가 끊겨 취소로만 남은 것은 다시 누르�
   assert.equal(ent(s), null);
 });
 
-// 아무 차례로나 사고 · 선물하고 · 취소해도: 취소한 뒤 남은 날 = 안 취소했을 때 남은 날 − 그 선물의 남은 날. 산 날은 하루도 안 깎인다.
-test('선물 취소: 마구 섞은 200판 — 남은 날이 하루하루 세어 본 것과 같음', async () => {
+// 아무 차례로나 사고 · 선물하고 · 취소해도: 취소한 선물을 쓴 날까지만 세고 처음부터 다시 센 날과 같다(달력은 시험 쪽 monthEnd 로 따로 셈).
+test('선물 취소: 마구 섞은 200판 — 처음부터 다시 센 날과 같고, 산 개월은 늘 꽉 찬 개월', async () => {
   let r = 20261230;
   const rnd = (n) => { r = (r * 48271) % 2147483647; return Math.floor(r / 2147483647 * n); };
+  const count = (items) => {
+    let cur = 0;
+    for (const x of items) {
+      const on = Math.max(cur, PAID_FROM) > Math.max(x.t, PAID_FROM);
+      const base = x.months ? (on ? monthAfter(cur, 0) : monthEnd(Math.max(x.t, PAID_FROM), 0)) : Math.max(x.t, cur, PAID_FROM);
+      const end = x.months ? monthEnd(base, x.months) : base + 7 * DAY;
+      cur = x.stop == null || x.stop >= end ? end : x.stop <= base ? cur : x.stop;
+      x.end = end; x.base = base;
+    }
+    return cur;
+  };
   let done = 0;
   for (let run = 0; run < 200; run++) {
-    const s = setup({ now: PAID_FROM + rnd(20) * DAY - (rnd(3) ? 0 : 25 * DAY) });
-    let queue = [];   // 앞에서부터 하루씩 쓰는 줄: {id, left, gift}
+    const s = setup({ now: PAID_FROM + rnd(60) * DAY - (rnd(3) ? 0 : 65 * DAY) });
+    const items = [];
     let t = s.now();
     for (let i = 0; i < 9; i++) {
-      s.setNow(t += 1000);   // 실제처럼 하는 일마다 때가 다름(1초)
+      s.setNow(t += 1000 + rnd(DAY / 4));
       const act = rnd(4);
-      if (act === 0) queue.push({ id: (await buy(s)).id, left: 30 });
-      else if (act === 1) { const n = [1, 2, 7][rnd(3)]; const g = await give(s, n === 7 ? { months: undefined, days: 7 } : { months: n }); queue.push({ id: g.id, gift: g, left: n === 7 ? 7 : n * 30 }); }
+      if (act === 0) items.push({ id: (await buy(s)).id, t, months: 1 });
+      else if (act === 1) { const n = [1, 2, 12, 0][rnd(4)]; items.push({ gift: await give(s, n ? { months: n } : { months: undefined, days: 7 }), t, months: n }); }
       else if (act === 2) {
-        const gs = queue.filter((x) => x.gift && x.left > 0.5);
-        if (gs.length) { const x = gs[rnd(gs.length)]; ok(await cancel(s, x.gift)); x.left = 0; done++; }
-      } else {
-        const d = rnd(25); let use = Math.max(0, Math.round((t + d * DAY - Math.max(t, PAID_FROM)) / DAY));
-        t += d * DAY; s.setNow(t);
-        for (const x of queue) { const u = Math.min(use, x.left); x.left -= u; use -= u; }
-      }
-      const left = queue.reduce((a, x) => a + x.left, 0), from = Math.max(t, PAID_FROM);
-      const got = Math.max(0, (ent(s) || 0) - from) / DAY;
-      assert.ok(Math.abs(got - left) < 0.01, `판 ${run} 걸음 ${i}: ${got} ≠ ${left}`);
+        const gs = items.filter((x) => x.gift && x.stop == null && x.end > t + DAY);
+        if (gs.length) { const x = gs[rnd(gs.length)], was = ent(s); ok(await cancel(s, x.gift)); x.stop = t; done++; assert.ok((ent(s) || 0) < was); }
+      } else s.setNow(t += rnd(25) * DAY);
+      const want = count(items);
+      assert.ok(Math.abs((ent(s) || 0) - want) < 1000, `판 ${run} 걸음 ${i}: ${new Date(ent(s) || 0).toISOString()} ≠ ${new Date(want).toISOString()}`);
     }
   }
   assert.ok(done > 100, '취소한 횟수 ' + done);
@@ -181,7 +187,7 @@ test("선물 취소: 빼는 도중 서버가 끊기면 뺀 것까지 되돌리�
   };
   assert.equal((await cancel(s, g)).status, 503);
   assert.equal(broke, 1);
-  assert.deepEqual([ent(s), ent(s, "album"), s.T.bj_albums[0].paid_until, row(s, g).state], [D(60), D(60), D(60), "paid"]);
+  assert.deepEqual([ent(s), ent(s, "album"), s.T.bj_albums[0].paid_until, row(s, g).state], [M(2), M(2), M(2), "paid"]);
   ok(await cancel(s, g));
-  assert.deepEqual([ent(s), ent(s, "album"), s.T.bj_albums[0].paid_until, row(s, g).state], [D(30), D(30), D(30), "canceled"]);
+  assert.deepEqual([ent(s), ent(s, "album"), s.T.bj_albums[0].paid_until, row(s, g).state], [M(1), M(1), M(1), "canceled"]);
 });

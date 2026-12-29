@@ -15,7 +15,7 @@ const K = (s) => Date.parse(s + ':00+09:00');   // 'YYYY-MM-DDTHH:mm' 한국 시
 const NOW = K('2026-11-30T12:00');               // 1/1 전(설계안 4장 보기의 날)
 const ALBUM = { id: 'amunchi', name: '먼치 추억앨범', state: 'active', paid_until: null };
 const OWN = { album: 'amunchi', member: 'mDj', created: 1 };
-const AGREE = { agree: true, agreeVer: 'sub-2' };
+const AGREE = { agree: true, agreeVer: 'sub-3' };
 const P3 = '카드 결제가 되지 않았어요. 다른 카드로 다시 켜 주세요.';
 const KEY_BAD = '카드 등록을 확인하지 못했어요. 다시 등록해 주세요.';
 const ENDED = '이미 끝난 정기결제예요. 새로 켜 주세요.';
@@ -76,7 +76,7 @@ const orderSeed = (id, member, nick, more = {}) => ({ id, member, nick, plan: 'm
 
 test('sub-quote: 결제와 함께(pay) = 지금 값 · 결제 뒤 끝(quoteEnd) · 그 3일 전 10시 / 1년 / 자동 갱신만(key) = 지금 끝 · 3일 안이면 지금(soon) · 아무것도 안 바꿈', async () => {
   const s = setup({ now: NOW, card: SUB_LIVE });
-  assert.deepEqual(ok(await s.call('mDj', 'sub-quote', { plan: 'bundle', months: 1, start: 'pay' })), { ok: true, amount: 5000, nextAt: K('2027-01-28T10:00'), end: K('2027-01-31T00:00'), soon: false });
+  assert.deepEqual(ok(await s.call('mDj', 'sub-quote', { plan: 'bundle', months: 1, start: 'pay' })), { ok: true, amount: 5000, nextAt: K('2027-01-29T10:00'), from: K('2027-01-01T00:00'), end: K('2027-02-01T00:00'), soon: false });
   // 1년은 자동 갱신 없음(2026-12-09 KG이니시스 검수 "정기결제는 월 단위만") — 400 · 아무것도 안 바꿈
   const year = await s.call('mDj', 'sub-quote', { plan: 'bundle', months: 12, start: 'pay' });
   assert.equal(year.status, 400);
@@ -119,14 +119,15 @@ test('sub-quote 의 끝 = 실제 결제 뒤 가장 먼저 끝나는 날(grantOrd
   const s = setup({ now: AFTER_JAN, card: SUB_LIVE, albums: [{ ...ALBUM, paid_until: K('2027-02-10T00:00') }], owners: [OWN],
     ents: [{ member: 'mDj', product: 'munchkin', until: K('2027-03-02T00:00') }, { member: 'mDj', product: 'album', until: K('2027-03-02T00:00') }] });
   const quote = ok(await s.call('mDj', 'sub-quote', { plan: 'bundle', months: 1, start: 'pay', album: 'amunchi' }));
-  assert.equal(quote.end, K('2027-03-12T00:00'));
-  assert.equal(quote.nextAt, K('2027-03-09T10:00'));
+  assert.equal(quote.end, K('2027-03-10T00:00'));
+  assert.equal(quote.from, K('2027-02-10T00:00'), '화면에 보일 첫날');
+  assert.equal(quote.nextAt, K('2027-03-07T10:00'));
   const { r, res } = await turnOn(s, 'mDj', { plan: 'bundle', months: 1, album: 'amunchi' });
   assert.equal(ok(res).state, 'active');
-  // grantOrder 가 실제로 늘린 날: 먼치킨·앨범 줄 4/1 · 앨범 결제 끝 3/12 → 가장 이른 날 = sub-quote 의 끝
-  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-04-01T00:00'));
-  assert.equal(entOf(s, 'mDj', 'album'), K('2027-04-01T00:00'));
-  assert.equal(s.T.bj_albums[0].paid_until, K('2027-03-12T00:00'));
+  // grantOrder 가 실제로 늘린 날: 먼치킨·앨범 줄 4/2 · 앨범 결제 끝 3/10 → 가장 이른 날 = sub-quote 의 끝
+  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-04-02T00:00'));
+  assert.equal(entOf(s, 'mDj', 'album'), K('2027-04-02T00:00'));
+  assert.equal(s.T.bj_albums[0].paid_until, K('2027-03-10T00:00'));
   assert.equal(Math.min(entOf(s, 'mDj', 'munchkin'), entOf(s, 'mDj', 'album'), s.T.bj_albums[0].paid_until), quote.end);
   assert.equal(subOf(s, r.sub.id).next_at, quote.nextAt);
 });
@@ -153,7 +154,7 @@ test('sub-start pay 값: 카드 등록 창 값(issue)은 서버가 정함 · bj_
   assert.equal(sub.state, 'ready');
   assert.equal(sub.issue_id, r.issue.issueId);
   assert.equal(sub.agreed_at, NOW);
-  assert.equal(sub.agreed_ver, 'sub-2');
+  assert.equal(sub.agreed_ver, 'sub-3');
   assert.equal(sub.amount, 5000);
   assert.equal(sub.key_gone, true);
   assert.equal(sub.billing_key, null);
@@ -209,7 +210,7 @@ test('sub-start: 같은 내용의 카드 1회 신청(결제창을 닫음)이 있
   const out = ok(await s.call('mDj', 'sub-key', { id: r.sub.id, billingKey: k.billingKey }));
   assert.equal(out.state, 'active');
   assert.equal(posts(s).length, 1, '첫 회차 결제를 거침');
-  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-01-31T00:00'));
+  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-02-01T00:00'));
 });
 
 test('sub-start key(자동 갱신만 켜기): 신청 없음 · 구독 ready · 카드 등록 창 값은 같음 · 포트원 부름 0번', async () => {
@@ -233,8 +234,8 @@ test('sub-start 거절: subOn off·테스트 모드 보통 회원 403 · agree �
     if (error) assert.equal(r.body.error, error);
   };
   const base = { plan: 'munchkin', months: 1, start: 'pay' };
-  await bad(400, '정기결제 안내를 읽고 동의해 주세요.', { ...base, agreeVer: 'sub-2' });
-  await bad(400, '정기결제 안내를 읽고 동의해 주세요.', { ...base, agree: 'true', agreeVer: 'sub-2' });
+  await bad(400, '정기결제 안내를 읽고 동의해 주세요.', { ...base, agreeVer: 'sub-3' });
+  await bad(400, '정기결제 안내를 읽고 동의해 주세요.', { ...base, agree: 'true', agreeVer: 'sub-3' });
   await bad(409, '안내 글이 바뀌었어요. 다시 읽고 켜 주세요.', { ...base, agree: true, agreeVer: 'old' });
   await bad(409, '화면을 새로 고친 뒤 다시 해 주세요.', { ...base, agree: true });   // 판이 없음(옛 화면 — 전체 검토 고침 8)
   await bad(409, '화면을 새로 고친 뒤 다시 해 주세요.', { ...base, agree: true, agreeVer: '' });
@@ -298,7 +299,7 @@ test('처음 켜기 성공(시험 1·2): 빌링키 조회 → 잠가 저장 → 
   assert.equal(out.sub.state, 'active');
   assert.equal(out.sub.cycle, 1);
   assert.equal(out.sub.tries, 0);
-  assert.equal(out.sub.nextAt, K('2027-01-28T10:00'));
+  assert.equal(out.sub.nextAt, K('2027-01-29T10:00'));
   assert.equal(out.sub.cardLabel, '먼치카드 ****1234');
   // 포트원: 빌링키 조회 한 번 · 결제 한 번(본문은 서버 값 · 결제하는 분은 조회 답 값)
   assert.equal(keyGets(s).length, 1);
@@ -313,16 +314,16 @@ test('처음 켜기 성공(시험 1·2): 빌링키 조회 → 잠가 저장 → 
   // 신청·기간
   assert.equal(row(s, o.id).state, 'paid');
   assert.equal(row(s, o.id).pay_channel, 'LIVE');
-  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-01-31T00:00'));
-  assert.equal(entOf(s, 'mDj', 'album'), K('2027-01-31T00:00'));
-  assert.equal(s.T.bj_albums[0].paid_until, K('2027-01-31T00:00'));
+  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-02-01T00:00'));
+  assert.equal(entOf(s, 'mDj', 'album'), K('2027-02-01T00:00'));
+  assert.equal(s.T.bj_albums[0].paid_until, K('2027-02-01T00:00'));
   // 구독 줄: 빌링키는 잠근 글로만 · 해시 · 카드 이름 · 잠금 풂
   const sub = subOf(s, r.sub.id);
   assert.equal(sub.state, 'active');
   assert.equal(sub.cycle, 1);
   assert.equal(sub.tries, 0);
   assert.equal(sub.last_error, '');
-  assert.equal(sub.next_at, K('2027-01-28T10:00'));
+  assert.equal(sub.next_at, K('2027-01-29T10:00'));
   assert.equal(sub.card_label, '먼치카드 ****1234');
   assert.equal(sub.channel, 'LIVE');
   assert.equal(sub.key_gone, false);
@@ -353,7 +354,7 @@ test('TEST 채널·test_only(시험 3): 테스트 모드에서 켠 구독(test_o
   assert.equal(sub.state, 'active');
   assert.equal(sub.cycle, 1);
   assert.equal(sub.channel, 'TEST');
-  assert.equal(sub.next_at, K('2027-01-28T10:00'));
+  assert.equal(sub.next_at, K('2027-01-29T10:00'));
   const h = s.net.hooks.filter((t) => t.startsWith('🔁 자동 결제 5,000원'));
   assert.equal(h.length, 1);
   assert.ok(h[0].includes('🧪'));
@@ -515,8 +516,8 @@ test('첫 결제 답 끊김: POST 끊김 + GET PAID → 성공과 같음 · POST
   const a = await turnOn(s, 'mDj', { plan: 'munchkin', months: 1 });
   assert.equal(ok(a.res).state, 'active');
   assert.equal(row(s, a.r.order.id).state, 'paid');
-  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-01-31T00:00'));
-  assert.equal(subOf(s, a.r.sub.id).next_at, K('2027-01-28T10:00'));
+  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-02-01T00:00'));
+  assert.equal(subOf(s, a.r.sub.id).next_at, K('2027-01-29T10:00'));
   // 답·조회 모두 끊김(결제는 안 됨) → pending
   const t = setup({ now: NOW, card: SUB_LIVE });
   t.net.chargeWith(() => { t.net.setDown(true); return 'LOST_NONE'; });
@@ -548,8 +549,8 @@ test('첫 결제 답 끊김: POST 끊김 + GET PAID → 성공과 같음 · POST
   const cAgain = ok(await u.call('mDj', 'sub-key', { id: c.r.sub.id, billingKey: c.k.billingKey }));
   assert.equal(cAgain.state, 'active');
   assert.equal(posts(u).length, 1, '새로 결제하지 않음');
-  assert.equal(entOf(u, 'mDj', 'munchkin'), K('2027-01-31T00:00'), '기간은 한 번');
-  assert.equal(subOf(u, c.r.sub.id).next_at, K('2027-01-28T10:00'));
+  assert.equal(entOf(u, 'mDj', 'munchkin'), K('2027-02-01T00:00'), '기간은 한 번');
+  assert.equal(subOf(u, c.r.sub.id).next_at, K('2027-01-29T10:00'));
   // pending 인 구독에 다른 빌링키 → 409(앞 결제 확인 중) · 그 새 키는 아무 구독도 안 쓰니 지움(고침 라운드 1 Minor 2) · 앞 키는 그대로
   const v = setup({ now: NOW, card: SUB_LIVE });
   v.net.chargeWith(() => { v.net.setDown(true); return 'LOST_NONE'; });
@@ -586,11 +587,11 @@ test('앞 시도 먼저 조회가 가격 검사보다 먼저(고침 라운드 1 
     assert.equal(o.state, 'paid', String(newPrice));
     assert.equal(o.amount, 3000, newPrice + ' 이미 낸 금액 그대로');
     assert.equal(o.pay_channel, 'LIVE', String(newPrice));
-    assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-01-31T00:00'), String(newPrice));
+    assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-02-01T00:00'), String(newPrice));
     const sub = subOf(s, a.r.sub.id);
     assert.equal(sub.state, 'active', String(newPrice));
     assert.equal(sub.cycle, 1, String(newPrice));
-    assert.equal(sub.next_at, K('2027-01-28T10:00'), String(newPrice));
+    assert.equal(sub.next_at, K('2027-01-29T10:00'), String(newPrice));
     assert.equal(sub.key_gone, false, String(newPrice));
     assert.equal(s.net.hooks.filter((t) => t.startsWith('🔁 자동 결제 3,000원')).length, 1, String(newPrice));
   }
@@ -613,7 +614,7 @@ test('이미 paid 로 끝난 첫 신청에 같은 키가 다시 옴(고침 라�
     const sub = subOf(s, a.r.sub.id);
     assert.equal(sub.state, 'active', String(granted));
     assert.equal(sub.cycle, 1, String(granted));
-    assert.equal(sub.next_at, K('2027-01-28T10:00'), String(granted));
+    assert.equal(sub.next_at, K('2027-01-29T10:00'), String(granted));
   }
 });
 
@@ -759,8 +760,8 @@ test('새 추억앨범과 함께(시험 14 앞쪽): album·1·newAlbum → 첫 �
   assert.equal(row(s, r.order.id).album, made);
   assert.equal(subOf(s, r.sub.id).album, made);
   assert.equal(out.sub.album, made);
-  assert.equal(s.T.bj_albums[0].paid_until, K('2027-01-31T00:00'));
-  assert.equal(subOf(s, r.sub.id).next_at, K('2027-01-28T10:00'));
+  assert.equal(s.T.bj_albums[0].paid_until, K('2027-02-01T00:00'));
+  assert.equal(subOf(s, r.sub.id).next_at, K('2027-01-29T10:00'));
   assert.ok(s.T.bj_album_owners.some((x) => x.album === made && x.member === 'mDj'));
 });
 

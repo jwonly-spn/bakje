@@ -179,7 +179,7 @@ test('잠금 중 끄기(시험 8·RF3): lock_at 지금 − 1분 → 409 · 아�
   const after = ok(await t.s.call('mDj', 'sub-cancel', { id: 'sbusy0000001' }));
   assert.equal(after.sub.state, 'canceled');
   assert.equal(after.sub.cycle, 2);
-  assert.equal(entOf(t.s, 'mDj', 'munchkin'), K('2027-03-02T00:00'), '낸 회차 기간은 그대로');
+  assert.equal(entOf(t.s, 'mDj', 'munchkin'), K('2027-03-01T00:00'), '낸 회차 기간은 그대로');
   assert.equal(posts(t.s).length, 1);
   assert.equal(deletes(t.s).length, 1);
   noSecrets(t.s, t.keys);
@@ -305,7 +305,7 @@ test('카드 바꾸기 — 실패 중(failing) + 새 카드(3-5 "바로 한 번 
   assert.equal(r.sub.tries, 0);
   assert.equal(r.sub.lastError, '');
   assert.equal(r.sub.cycle, 2);
-  assert.equal(r.sub.nextAt, K('2027-02-27T10:00'));
+  assert.equal(r.sub.nextAt, K('2027-02-26T10:00'));
   assert.equal(r.order.state, 'paid');
   assert.equal(r.order.subCycle, 2);
   assert.equal(r.order.amount, 3000);
@@ -320,10 +320,10 @@ test('카드 바꾸기 — 실패 중(failing) + 새 카드(3-5 "바로 한 번 
   assert.equal(sub.tries, 0);
   assert.equal(sub.last_error, '');
   assert.equal(sub.cycle, 2);
-  assert.equal(sub.next_at, K('2027-02-27T10:00'));
+  assert.equal(sub.next_at, K('2027-02-26T10:00'));
   assert.equal(sub.lock_at, null);
   assert.equal(sub.key_hash, sha(k.billingKey));
-  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-02T00:00'));
+  assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-01T00:00'));
   assert.equal(subOrders(s, 'sfailswap001').length, 1);
   assert.equal(s.net.hooks.filter((t) => t.startsWith('🔁 자동 결제 3,000원')).length, 1);
   // 원래 다시 할 때(1/29 10:00)·바로 뒤 차례 모두 결제 없음
@@ -388,7 +388,7 @@ test('카드 바꾸기 — 예약 작업과 겹침(M1): 실패 중·결제할 �
     assert.equal(sub.state, 'active');
     assert.equal(sub.lock_at, null);
     assert.equal(subOrders(s, 'sracesw00001').filter((o) => o.state === 'paid').length, 1);
-    assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-02T00:00'));
+    assert.equal(entOf(s, 'mDj', 'munchkin'), K('2027-03-01T00:00'));
     // 한 번 더 돌려도 그대로
     s.setNow(NOW + 10 * 60000);
     assert.deepEqual(await run(s), ZERO);

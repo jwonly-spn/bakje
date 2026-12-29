@@ -8,8 +8,7 @@ import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import {
   SOURCE as raw, setupBilling as setup, payment, TEST_CHANNEL, DEFAULTS, STORE, CHANNEL, SECRET, DAY, BEFORE_DEC, AFTER_DEC, PAID_FROM, AFTER_JAN,
-  BILLING, CARD, LIVE, URL_FN, ok, row, entOf
-} from './helpers/billing-fakes.mjs';
+  BILLING, CARD, LIVE, URL_FN, ok, row, entOf, monthEnd } from './helpers/billing-fakes.mjs';
 
 const ALBUM_BETA = '추억앨범은 지금 베타 테스트 중이라 아직 신청할 수 없어요. 추후 공개할게요.';
 
@@ -38,7 +37,7 @@ test('health: v 8 · card true · receipt true · sub true', async () => {
 test('⑨ info.card(변경 4): 테스트 모드면 모두 show · 결제(canPay)는 심사 계정·운영자만 · 다른 회원 card-start 403', async () => {
   const s = setup();
   const dj = ok(await s.call('mDj', 'info'));
-  assert.deepEqual(dj.card, { show: true, canPay: false, mode: 'test', storeId: STORE, channelKey: CHANNEL, sub: { show: false, canPay: false, channelKey: '', agreeVer: 'sub-2', months: [1] } });
+  assert.deepEqual(dj.card, { show: true, canPay: false, mode: 'test', storeId: STORE, channelKey: CHANNEL, sub: { show: false, canPay: false, channelKey: '', agreeVer: 'sub-3', months: [1] } });
   const r = await s.call('mDj', 'card-start', { plan: 'munchkin', months: 1 });
   assert.equal(r.status, 403);
   assert.equal(r.body.ok, false);
@@ -46,13 +45,13 @@ test('⑨ info.card(변경 4): 테스트 모드면 모두 show · 결제(canPay)
   assert.equal(s.T.bj_orders.length, 0);
   for (const who of ['mKg', 'mOp']) {
     const i = ok(await s.call(who, 'info'));
-    assert.deepEqual(i.card, { show: true, canPay: true, mode: 'test', storeId: STORE, channelKey: CHANNEL, sub: { show: false, canPay: false, channelKey: '', agreeVer: 'sub-2', months: [1] } }, who);
+    assert.deepEqual(i.card, { show: true, canPay: true, mode: 'test', storeId: STORE, channelKey: CHANNEL, sub: { show: false, canPay: false, channelKey: '', agreeVer: 'sub-3', months: [1] } }, who);
     assert.ok(!JSON.stringify(i).includes(SECRET), '비밀 값이 답에 나오면 안 돼요');
   }
 });
 
 test('⑨ card 설정: off·설정 없음 → 아무도 못 봄(키 빈 글) · 채널 키·상점 아이디 없으면 결제 못 함 · live 면 모두 결제', async () => {
-  const hidden = { show: false, canPay: false, mode: 'test', storeId: '', channelKey: '', sub: { show: false, canPay: false, channelKey: '', agreeVer: 'sub-2', months: [1] } };
+  const hidden = { show: false, canPay: false, mode: 'test', storeId: '', channelKey: '', sub: { show: false, canPay: false, channelKey: '', agreeVer: 'sub-3', months: [1] } };
   for (const opt of [{ card: { ...CARD, on: 'off' } }, { card: null }]) {
     const s = setup(opt);
     for (const who of ['mDj', 'mKg', 'mOp']) assert.deepEqual(ok(await s.call(who, 'info')).card, hidden, JSON.stringify(opt) + who);
@@ -68,7 +67,7 @@ test('⑨ card 설정: off·설정 없음 → 아무도 못 봄(키 빈 글) · 
     assert.equal((await s.call('mKg', 'card-start', { plan: 'munchkin', months: 1 })).status, 403);
   }
   const live = setup({ card: LIVE });
-  for (const who of ['mDj', 'mKg', 'mEtc']) assert.deepEqual(ok(await live.call(who, 'info')).card, { show: true, canPay: true, mode: 'live', storeId: STORE, channelKey: CHANNEL, sub: { show: false, canPay: false, channelKey: '', agreeVer: 'sub-2', months: [1] } });
+  for (const who of ['mDj', 'mKg', 'mEtc']) assert.deepEqual(ok(await live.call(who, 'info')).card, { show: true, canPay: true, mode: 'live', storeId: STORE, channelKey: CHANNEL, sub: { show: false, canPay: false, channelKey: '', agreeVer: 'sub-3', months: [1] } });
   // 모르는 이용권·기간은 order 와 같이 400
   assert.equal((await live.call('mDj', 'card-start', { plan: 'gold', months: 1 })).status, 400);
   assert.equal((await live.call('mDj', 'card-start', { plan: 'album', months: 2 })).status, 400);
@@ -177,7 +176,7 @@ test('① 실제 결제(LIVE)·금액 같음 → 이용권 한 번 · 운영자 
   assert.equal(r.order.state, 'paid');
   assert.equal(r.order.pay, 'card');
   assert.equal(typeof r.order.payAt, 'number');
-  assert.equal(entOf(s, 'mDj', 'munchkin'), PAID_FROM + 30 * DAY);
+  assert.equal(entOf(s, 'mDj', 'munchkin'), monthEnd(PAID_FROM));
   const saved = row(s, st.order.id);
   assert.equal(saved.state, 'paid');
   assert.equal(saved.pay_channel, 'LIVE');
@@ -188,13 +187,13 @@ test('① 실제 결제(LIVE)·금액 같음 → 이용권 한 번 · 운영자 
   assert.equal(s.net.hooks.filter((t) => t.includes('💳')).length, 1);
   assert.ok(!s.net.hooks.join('\n').includes(SECRET));
   const pass = ok(await s.call('mDj', 'munchkin-pass'));
-  assert.equal(pass.until, PAID_FROM + 30 * DAY);
+  assert.equal(pass.until, monthEnd(PAID_FROM));
   // 1/1 뒤 결제는 그때부터
   const j = setup({ card: LIVE, now: AFTER_JAN });
   const jo = ok(await j.call('mDj', 'card-start', { plan: 'munchkin', months: 1 })).order;
   j.net.payments['mk-' + jo.id] = payment(jo);
   ok(await j.call('mDj', 'card-done', { id: jo.id }));
-  assert.equal(entOf(j, 'mDj', 'munchkin'), AFTER_JAN + 30 * DAY);
+  assert.equal(entOf(j, 'mDj', 'munchkin'), monthEnd(AFTER_JAN));
 });
 
 test('① 가진 앨범 연장(먼치킨 + 추억앨범 1년) · 새 추억앨범 카드 결제 → 앨범·주소까지 · 추억앨범도 1/1 부터(변경 3)', async () => {
@@ -217,8 +216,8 @@ test('① 가진 앨범 연장(먼치킨 + 추억앨범 1년) · 새 추억앨�
   assert.match(albumId, /^a[a-z0-9]{9}$/);
   assert.ok(s.T.bj_album_owners.some((x) => x.album === albumId && x.member === 'mEtc'));
   assert.ok(s.T.bj_hosts.some((h) => h.album === albumId));
-  assert.equal(entOf(s, 'mEtc', 'album'), PAID_FROM + 30 * DAY);
-  assert.equal(s.T.bj_albums.find((a) => a.id === albumId).paid_until, PAID_FROM + 30 * DAY, '새 앨범은 바로 쓰고, 돈 낸 기간은 1/1 부터');
+  assert.equal(entOf(s, 'mEtc', 'album'), monthEnd(PAID_FROM));
+  assert.equal(s.T.bj_albums.find((a) => a.id === albumId).paid_until, monthEnd(PAID_FROM), '새 앨범은 바로 쓰고, 돈 낸 기간은 1/1 부터');
 });
 
 test('① 카드로 새 앨범을 샀는데 그새 주소가 쓰이면: paid 그대로 + 운영자 알림(앨범 못 만듦)', async () => {
@@ -231,7 +230,7 @@ test('① 카드로 새 앨범을 샀는데 그새 주소가 쓰이면: paid 그
   assert.equal(r.state, 'paid');
   assert.equal(typeof r.message, 'string');
   assert.equal(row(s, n.order.id).state, 'paid');
-  assert.equal(entOf(s, 'mEtc', 'album'), PAID_FROM + 30 * DAY);
+  assert.equal(entOf(s, 'mEtc', 'album'), monthEnd(PAID_FROM));
   assert.ok(s.net.hooks.some((t) => t.includes('앨범') && t.includes('환불')));
 });
 
@@ -241,7 +240,7 @@ test('② card-done 두 번 · card-done 과 info 다시 확인이 동시에 와
   s.net.payments['mk-' + st.order.id] = payment(st.order);
   assert.equal(ok(await s.call('mDj', 'card-done', { id: st.order.id })).state, 'paid');
   assert.equal(ok(await s.call('mDj', 'card-done', { id: st.order.id })).state, 'paid');
-  assert.equal(entOf(s, 'mDj', 'munchkin'), PAID_FROM + 30 * DAY);
+  assert.equal(entOf(s, 'mDj', 'munchkin'), monthEnd(PAID_FROM));
   assert.equal(s.net.hooks.filter((t) => t.includes('💳')).length, 1);
 
   const c = setup({ card: LIVE, now: AFTER_DEC });
@@ -252,7 +251,7 @@ test('② card-done 두 번 · card-done 과 info 다시 확인이 동시에 와
   const all = await Promise.all([c.call('mDj', 'card-done', { id: o.id }), c.call('mDj', 'card-done', { id: o.id }), c.call('mDj', 'info'), c.call('mDj', 'info')]);
   for (const r of all) ok(r);
   assert.equal(c.net.calls.length, 4, '네 요청이 모두 기다림 상태를 보고 포트원에 물었어요(경쟁)');
-  assert.equal(entOf(c, 'mDj', 'munchkin'), PAID_FROM + 30 * DAY);
+  assert.equal(entOf(c, 'mDj', 'munchkin'), monthEnd(PAID_FROM));
   assert.equal(c.T.bj_orders.filter((x) => x.state === 'paid').length, 1);
   assert.equal(c.net.hooks.filter((t) => t.includes('💳')).length, 1);
 });
@@ -269,7 +268,7 @@ test('② info 다시 확인: 1분 안 된 신청은 묻지 않고, 1분 지나�
   const late = ok(await s.call('mDj', 'info'));
   assert.equal(s.net.calls.length, 1);
   assert.equal(late.orders[0].state, 'paid');
-  assert.equal(late.ents.munchkin, PAID_FROM + 30 * DAY);
+  assert.equal(late.ents.munchkin, monthEnd(PAID_FROM));
   const n = setup({ card: LIVE, now: AFTER_DEC, env: { PORTONE_API_SECRET: '' } });
   ok(await n.call('mDj', 'card-start', { plan: 'munchkin', months: 1 }));
   n.setNow(AFTER_DEC + 120000);
@@ -373,7 +372,7 @@ test('⑥ 결제 전(READY·결제 없음) → pending · FAILED·CANCELLED → 
   assert.equal(s.T.bj_entitlements.length, 0);
   s.net.payments['mk-' + o.id] = payment(o);
   assert.equal(ok(await s.call('mDj', 'card-done', { id: o.id })).state, 'paid');
-  assert.equal(entOf(s, 'mDj', 'munchkin'), PAID_FROM + 30 * DAY);
+  assert.equal(entOf(s, 'mDj', 'munchkin'), monthEnd(PAID_FROM));
   const d = setup({ card: LIVE, now: AFTER_DEC });
   const x = ok(await d.call('mDj', 'card-start', { plan: 'munchkin', months: 1 })).order;
   d.net.setDown(true);
@@ -442,7 +441,7 @@ test('⑩ cancel: 카드 신청은 먼저 포트원에 물어 PAID 면 취소 �
   assert.equal(r.order.state, 'paid');
   assert.equal(typeof r.message, 'string');
   assert.equal(row(s, o.id).state, 'paid');
-  assert.equal(entOf(s, 'mDj', 'munchkin'), PAID_FROM + 30 * DAY);
+  assert.equal(entOf(s, 'mDj', 'munchkin'), monthEnd(PAID_FROM));
   const k = setup();
   const t = ok(await k.call('mKg', 'card-start', { plan: 'munchkin', months: 1 })).order;
   k.net.payments['mk-' + t.id] = payment(t, { channel: TEST_CHANNEL });
@@ -511,9 +510,9 @@ test('⑪ 변경 3: 추억앨범 계좌이체도 1/1 전 확인은 1/1 부터(�
   const s = setup({ now: AFTER_DEC, albums: [{ id: 'abamtol', name: '밤톨 추억앨범', state: 'active', paid_until: null }], owners: [{ album: 'abamtol', member: 'mDj', created: 1 }] });
   const a = ok(await s.call('mDj', 'order', { plan: 'album', months: 1 })).order;
   const conf = ok(await s.call('mOp', 'ops-confirm', { id: a.id }));
-  assert.equal(conf.until.album, PAID_FROM + 30 * DAY);
-  assert.equal(conf.until.albumPaid, PAID_FROM + 30 * DAY);
-  assert.equal(s.T.bj_albums.find((x) => x.id === 'abamtol').paid_until, PAID_FROM + 30 * DAY);
+  assert.equal(conf.until.album, monthEnd(PAID_FROM));
+  assert.equal(conf.until.albumPaid, monthEnd(PAID_FROM));
+  assert.equal(s.T.bj_albums.find((x) => x.id === 'abamtol').paid_until, monthEnd(PAID_FROM));
   const n = ok(await s.call('mEtc', 'order', { plan: 'bundle', months: 12, newAlbum: { label: '달빛', name: '달빛 추억앨범' } })).order;
   const nc = ok(await s.call('mOp', 'ops-confirm', { id: n.id }));
   assert.ok(nc.order.newAlbum);
@@ -523,7 +522,7 @@ test('⑪ 변경 3: 추억앨범 계좌이체도 1/1 전 확인은 1/1 부터(�
   assert.equal(made.paid_until, YEAR_END);
   const j = setup({ now: AFTER_JAN, albums: [{ id: 'abamtol', name: '밤톨 추억앨범', state: 'active', paid_until: null }], owners: [{ album: 'abamtol', member: 'mDj', created: 1 }] });
   const ja = ok(await j.call('mDj', 'order', { plan: 'album', months: 1 })).order;
-  assert.equal(ok(await j.call('mOp', 'ops-confirm', { id: ja.id })).until.album, AFTER_JAN + 30 * DAY);
+  assert.equal(ok(await j.call('mOp', 'ops-confirm', { id: ja.id })).until.album, monthEnd(AFTER_JAN));
 });
 
 test('⑪ 추가(add-album) 금액: 한 달 값 × 남은 날 ÷ 30(1년치면 1년 값 × 남은 날 ÷ 365, 1년 값까지), 100원 올림 — 남은 날은 1/1 부터 센다(변경 3)', async () => {
@@ -723,7 +722,7 @@ test('고침 2(추가): info 다시 확인은 READY(결제창이 열려 있을 �
   // 그 사이 결제가 끝나면 다음 다시 확인이 마무리한다
   s.net.payments['mk-' + B] = payment({ id: B, amount: 9000 });
   assert.equal(ok(await s.call('mDj', 'info')).orders[0].state, 'paid');
-  assert.equal(entOf(s, 'mDj', 'munchkin'), PAID_FROM + 90 * DAY);
+  assert.equal(entOf(s, 'mDj', 'munchkin'), monthEnd(PAID_FROM, 3));
 });
 
 test('고침 3: 금액이 다른 결제가 들어온 신청은 취소할 수 있고(알림은 이미 한 번), 운영자 지난 신청에 보이고, 같은 내용으로 다시 누르면 새 신청', async () => {

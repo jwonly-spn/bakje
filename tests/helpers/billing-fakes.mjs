@@ -47,6 +47,16 @@ export const BEFORE_DEC = Date.parse('2026-11-23T12:00:00+09:00');   // 12/1 전
 export const AFTER_DEC = Date.parse('2026-12-05T12:00:00+09:00');    // 12/1 뒤
 export const PAID_FROM = Date.parse('2027-01-01T00:00:00+09:00');    // 유료화 — 이용 기간을 세기 시작하는 때
 export const AFTER_JAN = Date.parse('2027-01-10T12:00:00+09:00');    // 유료화 뒤
+// 달력으로 n 개월 뒤 0시(12/30 — 1/10 결제 → 2/10 0시 = "2/9까지"). 서버 코드를 베끼지 않고 날짜 글자로 센다. 같은 날이 없는 달이면 다음 달 1일
+//  monthEnd = 새로 시작(그날 0시부터) · monthAfter = 남은 기간에 이어서(하루 중간에 끝나면 다음 날부터)
+const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+export const monthEnd = (from, n = 1) => {
+  let [y, m, d] = new Date(from + 9 * 3600000).toISOString().slice(0, 10).split('-').map(Number);
+  for (m += n; m > 12; m -= 12) y++;
+  if (d > MONTH_DAYS[m - 1] + (m === 2 && y % 4 === 0 ? 1 : 0)) { d = 1; if (++m > 12) { m = 1; y++; } }
+  return Date.parse(`${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}T00:00:00+09:00`);
+};
+export const monthAfter = (end, n = 1) => monthEnd(end + DAY - 1, n);
 export const BILLING = { bank: '먼치은행', number: '000-0000-0000', holder: '먼치', prices: { munchkin: 3000, album: 3000, bundle: 5000 }, year: { munchkin: 30000, album: 30000, bundle: 50000 } };
 // 변경-1123 4번: 카드 단추는 모두(on all) · 테스트 모드 동안 결제는 심사 계정·운영자만 · live 면 모두
 export const CARD = { on: 'all', mode: 'test', channelKey: CHANNEL, testers: ['inicistest'] };

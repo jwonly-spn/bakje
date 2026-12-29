@@ -2,7 +2,7 @@
 // 흐름: 로그인한 회원이 이용권 신청(먼치킨 / 추억앨범 / 먼치킨+추억앨범 × 1개월·1년) → 운영자 계좌·금액·입금자명을 보고 이체
 //  추가(add-album·add-munchkin): 가진 이용권 끝나는 날까지, 더하는 것의 한 달 값(1년치로 샀으면 1년 값÷12) × 남은 날÷30
 //  → "입금했어요"(운영자 앱 푸시 bj_push_subs + 디스코드 웹후크 BILLING_WEBHOOK 이 있으면 그것도)
-//  → 운영자(bj_members.is_admin)가 운영자 앱(사이트 /ops/ 를 아이폰 홈 화면에 추가)에서 확인 → 이용 기간 30일 단위로 연장(bj_entitlements, 추억앨범은 bj_albums.paid_until 도)
+//  → 운영자(bj_members.is_admin)가 운영자 앱(사이트 /ops/ 를 아이폰 홈 화면에 추가)에서 확인 → 이용 기간을 한 달(달력) 단위로 연장(bj_entitlements, 추억앨범은 bj_albums.paid_until 도)
 // 회원 세션은 bakje 와 같은 x-bj-session(bj_sessions sha256). 표: supabase/schema.sql "bakje_billing".
 // v4(2026-11-05 밤, 먼치킨 계정): 앨범이 없는 DJ 도 먼치킨.com/album 에서 추억앨범을 신청한다 — 주소 이름(<이름>.먼치킨.com)·앨범 이름을 함께 적고(order newAlbum),
 //  운영자가 입금을 확인하면(ops-confirm) 앨범·주소(bj_hosts + 저장소 h/<주소>.json)가 저절로 생기고 신청한 계정이 바로 주인(bj_album_owners)이 된다.
@@ -119,17 +119,25 @@ const PLANS: Record<string, { name: string; products: string[] }> = {
 };
 const ADDON: Record<string, { have: string; add: string }> = { 'add-album': { have: 'munchkin', add: 'album' }, 'add-munchkin': { have: 'album', add: 'munchkin' } };
 const MONTHS = [1, 12];
-const DAY = 86400000, MONTH_MS = 30 * DAY;
-// 이용 기간 더하기(2026-12-12 지원 님 "응 고쳐" — 1년이 30일×12 = 360일이라 1년치가 12/26 에 끝나던 것):
-//  12개월마다 = 한국 시각 달력으로 1년(2027-01-01 0시 → 2028-01-01 0시 · 2/29 는 다음 해 3/1) · 나머지 달 = 30일(1개월 이용권·정기결제·추가 값 ÷30 은 그대로)
+const DAY = 86400000;
+// 이용 기간 더하기(2026-12-30 지원 님 "1월 10일에 결제하면 2월 9일까지 이런식으로" — 전에는 1개월 = 30일): 한국 시각 달력으로 센다.
+//  · 시작한 날 0시부터 다음 달 같은 날 0시까지(1/10 결제 → 2/10 0시 = 화면 "2/9까지") · 1년도 같음(2027-01-01 → 2028-01-01)
+//  · 다음 달에 같은 날이 없으면 그달 마지막 날까지(1/31 → 3/1 0시 = "2/28까지" · 2/29 의 1년 뒤도 3/1). 이어서 늘려도 날이 줄지 않는다
 const KST_SHIFT = 9 * 3600000;
-const plusYearsKst = (ms: number, years: number) => {
-  if (!years) return ms;
-  const d = new Date(ms + KST_SHIFT);
-  d.setUTCFullYear(d.getUTCFullYear() + years);
+const plusMonths = (from: number, months: number) => {
+  const d = new Date(from + KST_SHIFT), day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + months);
+  const month = d.getUTCMonth();
+  d.setUTCDate(day);
+  if (d.getUTCMonth() !== month) d.setUTCDate(1);
   return d.getTime() - KST_SHIFT;
 };
-const plusMonths = (from: number, months: number) => plusYearsKst(from, Math.floor(months / 12)) + (months % 12) * MONTH_MS;
+// 개월을 세기 시작하는 때: 남은 기간이 있으면 끝나는 날에 이어서(하루 중간에 끝나면 다음 날 0시), 없으면 오늘 0시 · 무료 기간(12/31까지)은 1월 1일부터
+const termStart = (cur: number, now: number) => {
+  const at = Math.max(cur, now, PAID_FROM), day = Math.floor((at + KST_SHIFT) / DAY) * DAY - KST_SHIFT;
+  return cur > now && at > day ? day + DAY : day;
+};
 const ALPHA = 'abcdefghijkmnpqrstuvwxyz23456789';
 const enc = new TextEncoder();
 
@@ -449,7 +457,7 @@ function giftRun(orders: any[], product: string, cut: { id: string; at: number }
   const rows = orders.filter((o) => PLANS[o.plan]?.products.includes(product) && giftAt(o) <= upto)
     .sort((a, b) => giftAt(a) - giftAt(b) || Number(a.created) - Number(b.created) || (a.id < b.id ? -1 : 1));
   for (const o of rows) {
-    const t = giftAt(o), base = Math.max(t, cur, PAID_FROM);
+    const t = giftAt(o), base = Number(o.months) ? termStart(cur, t) : Math.max(t, cur, PAID_FROM);
     const end = Number(o.months) ? plusMonths(base, Number(o.months)) : o.pay === 'gift' ? base + GIFT_DAYS * DAY : Math.max(cur, Number(o.until_to) || t);
     const stop = o.id === cut.id ? cut.at : o.state === 'canceled' ? Number(o.done) : Infinity;
     cur = stop >= end ? end : stop <= base ? cur : stop;
@@ -534,8 +542,15 @@ async function tempPassOf(member: string, now: number) {
 const ALBUM_BETA = '추억앨범은 지금 베타 테스트 중이라 아직 신청할 수 없어요. 추후 공개할게요.';
 const yearOf = (c: any, k: string) => c.year[k] || c.prices[k] * 12;
 const priceOf = (c: any, plan: string, months: number) => (months === 12 ? yearOf(c, plan) : c.prices[plan] * months);
-// 추가 값: 더하는 것의 한 달 값 × 남은 날 ÷ 30, 100원 단위 올림(1년치로 샀으면 1년 값 × 남은 날 ÷ 365). 끝나는 날은 가진 이용권과 같게.
+// 추가 값: 더하는 것의 한 달 값 × 남은 날 ÷ 30(꽉 찬 한 달은 31일이어도 한 달 값까지만 — 12/30 달력으로 세며), 100원 단위 올림(1년치로 샀으면 1년 값 × 남은 날 ÷ 365). 끝나는 날은 가진 이용권과 같게.
 //  한 달 값 = 가진 이용권을 1년치로 샀으면 더하는 것 1년 값 ÷ 12(예: 30,000 ÷ 12 = 2,500), 달마다 샀으면 더하는 것 월 값.
+// 남은 날이 몇 달치인지: 날 ÷ 30 과 (꽉 찬 달 수 + 나머지, 나머지는 한 달까지) 중 적은 쪽 — 전보다 비싸지지 않게
+function monthShare(from: number, end: number, days: number): number {
+  let full = 0, at = from;
+  for (let next = plusMonths(at, 1); next <= end; next = plusMonths(at, 1)) { at = next; full++; }
+  const rest = Math.ceil((end - at) / DAY);
+  return Math.min(days / 30, full + Math.min(1, rest / 30));
+}
 function addonQuote(c: any, plan: string, ents: Record<string, number>, now: number, yearly: boolean) {
   const a = ADDON[plan];
   const end = ents[a.have] || 0;
@@ -551,7 +566,7 @@ function addonQuote(c: any, plan: string, ents: Record<string, number>, now: num
   //  윤년 366일이어도 1년 값을 넘지 않게(남은 날이 들어가는 해 수 × 1년 값까지)
   const amount = yearly
     ? Math.min(Math.ceil((yearOf(c, a.add) * days / 365) / 100) * 100, yearOf(c, a.add) * Math.ceil(days / 366))
-    : Math.ceil((perMonth * days / 30) / 100) * 100;
+    : Math.ceil(Math.round(perMonth * monthShare(from, end, days)) / 100) * 100;
   return { amount, until: end, days, perMonth: Math.round(perMonth), yearly };
 }
 // 가진 이용권을 마지막으로 1년치로 샀는지(마지막 확인된 일반 신청 기준)
@@ -821,11 +836,11 @@ async function grantOrder(o: any, now: number, card = false) {
       albumFail = e instanceof Fail ? e.message : BROKEN;
     }
   }
-  // 일반: 지금(또는 남은 끝)부터 개월 수만큼 더함(plusMonths — 1년 = 달력 1년 · 1개월 = 30일) · 추가(months 0): 맞춘 끝나는 날(until_to)까지
+  // 일반: 지금(또는 남은 끝)부터 개월 수만큼 더함(termStart·plusMonths — 한국 시각 달력) · 추가(months 0): 맞춘 끝나는 날(until_to)까지
   //  무료 기간(12월 31일까지)에 확인돼도 1월 1일부터 센다 — 먼치킨(v5)·추억앨범과 앨범 결제 끝나는 날 모두(변경-1123). 새 앨범은 바로 만들어져 그 전에도 쓴다
   const out: Record<string, number> = {};
   //  선물 날 수(giftDays — v28 ops-gift 만 넣는 잠깐 값, 표에 없음): 이용권마다 자기 끝(지금·1월 1일 중 늦은 때)부터 그 날 수 — PRO 선물이 봇·추억앨범 끝이 달라도 각각 7일씩
-  const next = (cur: number) => (o.months ? plusMonths(Math.max(now, cur, PAID_FROM), Number(o.months))
+  const next = (cur: number) => (o.months ? plusMonths(termStart(cur, now), Number(o.months))
     : o.giftDays ? Math.max(now, cur, PAID_FROM) + Number(o.giftDays) * DAY : Math.max(cur, Number(o.until_to) || now));
   if (o.member) {
     const ents = await entsOf(o.member);
@@ -1103,7 +1118,7 @@ const SUB_PLANS = ['munchkin', 'album', 'bundle'];   // 자동 갱신 이용권(
 // 자동 갱신 기간(2026-12-09 KG이니시스 검수 "정기결제는 월 단위만"): 1개월만 · 1년 이용권은 자동 갱신 없이 한 번만 결제(일반결제 — MONTHS 그대로)
 const SUB_MONTHS = [1];
 const SUB_YEAR_NO = '정기결제는 1개월 이용권에서만 할 수 있어요. 1년 이용권은 한 번만 결제해요.';
-const SUB_AGREE_VER = 'sub-2';                         // 동의 글 판(v23 sub-2 — 첫 달 바로 결제·이용 기간을 밝힌 글)
+const SUB_AGREE_VER = 'sub-3';                         // 동의 글 판(sub-3 12/30 — 한 달을 달력대로 · sub-2 — 첫 달 바로 결제·이용 기간을 밝힌 글)
 const RENEW_BEFORE = 3 * DAY, RENEW_HOUR = 10, RENEW_TRIES = 3, NOTICE_BEFORE = 7 * DAY;
 const LOCK_STALE = 15 * 60000, READY_TTL = DAY, RENEW_BATCH = 25;
 // bj_subs 를 답에 쓰려고 읽을 때는 늘 이 칸만 — 잠근 빌링키(billing_key)·잠근 결제하는 분(customer)·빌링키 해시(key_hash)는 빠진다
@@ -1126,9 +1141,11 @@ function subEnds(plan: string, ents: Record<string, number>, albumPaid: number |
 }
 // 지금 가장 먼저 끝나는 날
 const subEndOf = (plan: string, ents: Record<string, number>, albumPaid: number | null) => Math.min(...subEnds(plan, ents, albumPaid));
-// 지금 결제하면 가장 먼저 끝나는 날 — grantOrder 와 같은 셈(제품마다 plusMonths(max(지금, 끝, 1/1), 개월))
+// 지금 결제하면 가장 먼저 끝나는 날 — grantOrder 와 같은 셈(제품마다 plusMonths(termStart(끝, 지금), 개월))
 const quoteEnd = (plan: string, months: number, ents: Record<string, number>, albumPaid: number | null, now: number) =>
-  Math.min(...subEnds(plan, ents, albumPaid).map((end) => plusMonths(Math.max(now, end, PAID_FROM), months)));
+  Math.min(...subEnds(plan, ents, albumPaid).map((end) => plusMonths(termStart(end, now), months)));
+// 그 끝(가장 먼저 끝나는 날)의 첫날 — 화면이 "○월 ○일 ~ ○월 ○일"로 보여 줌
+const quoteFrom = (plan: string, ents: Record<string, number>, albumPaid: number | null, now: number) => Math.min(...subEnds(plan, ents, albumPaid).map((end) => termStart(end, now)));
 // 회차 금액 = min(동의한 금액, 지금 가격) — 가격을 내리면 내린 값, 올리면 옛 값. 그 이용권이 준비 중(월 값 0 — buildOrder 와 같은 뜻)이면 0
 const subCharge = (sub: any, c: any) => (c.prices[sub.plan] > 0 ? Math.min(Number(sub.amount) || 0, priceOf(c, sub.plan, Number(sub.months))) : 0);
 // 화면에 주는 구독 — 비밀 칸 없음(SUB_COLS 로 읽은 줄)
@@ -1287,7 +1304,7 @@ async function subPick(b: any, me: any, now: number, c: any) {
   const amount = priceOf(c, plan, months);
   if (b.start === 'pay') {
     const end = quoteEnd(plan, months, ents, albumPaid, now), nextAt = nextAtOf(end);
-    return { plan, months, album, amount, start: 'pay', end, nextAt, soon: nextAt <= now, none: false };
+    return { plan, months, album, amount, start: 'pay', from: quoteFrom(plan, ents, albumPaid, now), end, nextAt, soon: nextAt <= now, none: false };
   }
   const end = subEndOf(plan, ents, albumPaid), nextAt = Math.max(now, nextAtOf(end));
   return { plan, months, album, amount, start: 'key', end, nextAt, soon: nextAt <= now, none: end <= now || (withAlbum && !album) };
@@ -2245,7 +2262,7 @@ async function handle(req: Request, now: number) {
       if (!await hit('bjsq:' + me.id, 3600, 300)) throw fail(429, '너무 자주 확인했어요. 조금 뒤에 다시 해 주세요.');   // album-name 과 같은 값
       const pick = await subPick(b, me, now, await cfg());
       if (pick.none) throw fail(400, SUB_NO_PERIOD);
-      return { ok: true, amount: pick.amount, nextAt: pick.nextAt, end: pick.end, soon: pick.soon };
+      return { ok: true, amount: pick.amount, nextAt: pick.nextAt, end: pick.end, soon: pick.soon, ...(pick.start === 'pay' ? { from: pick.from } : {}) };
     }
     // 자동 갱신 켜기 시작(v7 — 설계안 3-1·3-2): 동의 확인 → bj_subs(ready)를 먼저 넣고(사전 점검 M4) → 결제와 함께(pay)면 첫 회차 신청(buildOrder 그대로) → 카드 등록 창 값(issue)
     //  앞서 켜다 만 ready: 카드 등록 전이면 정리(canceled + 첫 신청 dropCard) · 카드 등록을 받았거나 처리 중(잠금)이면 409(첫 결제 확인 중)
@@ -2671,7 +2688,7 @@ function makeHandler(deps: { db: any; env: (k: string) => string | undefined; fe
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const route = new URL(req.url).pathname.replace(/^.*?\/bakje-billing\/?/, '').replace(/\/+$/, '');
     try {
-      if (req.method === 'GET' && route === 'health') return json(200, { ok: true, v: 12, giftDays: true, giftPlan: true, giftTier: true, giftAlbum: true, giftCancel: true, year: true, addon: true, push: true, newAlbum: true, albumGate: true, munchkinPass: true, card: true, receipt: true, amb: true, opMsg: true, opMsgAll: true, sub: true, freeAlbum: true });
+      if (req.method === 'GET' && route === 'health') return json(200, { ok: true, v: 12, giftDays: true, giftPlan: true, giftTier: true, giftAlbum: true, giftCancel: true, monthCal: true, year: true, addon: true, push: true, newAlbum: true, albumGate: true, munchkinPass: true, card: true, receipt: true, amb: true, opMsg: true, opMsgAll: true, sub: true, freeAlbum: true });
       // 예약 작업(pg_cron bj-renew — 과제 4): 열쇠가 없거나 다르면 401 {ok:false} · 답은 수만
       if (req.method === 'POST' && route === 'renew-run') {
         if (!(await renewKeyOk(req))) return await denied('renew', '열쇠');
